@@ -44,7 +44,7 @@
     "ios": "expo start --ios",
     "web": "expo start --web",
     "lint": "expo lint",
-    "test": "node node_modules/jest/bin/jest.js --run"
+    "test": "jest"
   },
   "jest": {
     "preset": "jest-expo",

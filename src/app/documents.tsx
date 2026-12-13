@@ -1,7 +1,26 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useLocalSearchParams, useRouter } from 'expo-router';
+/**
+ * DocumentsScreen
+ *
+ * Combined screen for Quotations and Invoices, switched by a tab bar at the top.
+ *
+ * Quotation tab: list, search, create, details, edit draft, delete draft.
+ * Invoice tab:   list, search, create, convert from quotation, details (with
+ *                full GST tax breakdown), edit draft, delete draft, finalize
+ *                (with confirmation), cancel finalized.
+ *
+ * ⚠ INVOICE DISCLAIMER (shown in UI)
+ * Local AsyncStorage numbering is for single-device use only. It is NOT safe
+ * for statutory GST invoicing in a multi-device or multi-user environment.
+ * A production deployment requires a Supabase transactional RPC. CA review
+ * is required before using these invoices for statutory filing.
+ */
+
+import { useCallback, useMemo, useState, useEffect } from 'react';
 import {
     ActivityIndicator,
     Alert,
+    Modal,
     Pressable,
     ScrollView,
     StyleSheet,
@@ -14,6 +33,17 @@ import {
 import { Colors, Fonts, MaxContentWidth, Spacing } from '@/constants/theme';
 import { getClients } from '@/features/clients/client-storage';
 import type { Client } from '@/features/clients/types';
+import InvoiceForm from '@/features/invoices/invoice-form';
+import {
+    cancelInvoice,
+    convertQuotationToInvoice,
+    createInvoice,
+    deleteInvoice,
+    finalizeInvoice,
+    getInvoices,
+    updateInvoice,
+} from '@/features/invoices/invoice-storage';
+import type { Invoice, InvoiceFormData, SupplierSnapshot } from '@/features/invoices/types';
 import { formatINR } from '@/features/quotations/formatting';
 import QuotationForm from '@/features/quotations/quotation-form';
 import {
@@ -24,9 +54,25 @@ import {
 } from '@/features/quotations/quotation-storage';
 import type { Quotation, QuotationFormData, QuotationItem } from '@/features/quotations/types';
 
-type ScreenMode = 'list' | 'add' | 'details' | 'edit';
+// ─── Supplier snapshot ─────────────────────────────────────────────────────
+// V1: hard-coded placeholder. Replace with a business-profile screen/store.
+const DEFAULT_SUPPLIER: SupplierSnapshot = {
+  name: 'Business Owner',
+  businessName: null,
+  gstin: null,
+  address: null,
+  stateCode: null,
+};
 
-const STATUS_LABELS: Record<Quotation['status'], string> = {
+// ─── Types ─────────────────────────────────────────────────────────────────
+
+type DocTab = 'quotations' | 'invoices';
+type QuotationMode = 'list' | 'add' | 'details' | 'edit';
+type InvoiceMode = 'list' | 'add' | 'details' | 'edit' | 'convert';
+
+// ─── Status display maps ────────────────────────────────────────────────────
+
+const Q_STATUS_LABELS: Record<Quotation['status'], string> = {
   draft: 'Draft',
   sent: 'Sent',
   accepted: 'Accepted',
@@ -34,38 +80,79 @@ const STATUS_LABELS: Record<Quotation['status'], string> = {
   expired: 'Expired',
 };
 
-const STATUS_COLORS: Record<
-  Quotation['status'],
-  { bg: string; text: string }
-> = {
-  draft: { bg: '#E8E4DB', text: '#5A5445' },
-  sent: { bg: '#DDE8F5', text: '#1D4F8C' },
+const Q_STATUS_COLORS: Record<Quotation['status'], { bg: string; text: string }> = {
+  draft:    { bg: '#E8E4DB', text: '#5A5445' },
+  sent:     { bg: '#DDE8F5', text: '#1D4F8C' },
   accepted: { bg: '#D9EFE2', text: '#1E6040' },
   declined: { bg: '#F5DEDD', text: '#8C2820' },
-  expired: { bg: '#E8E4DB', text: '#888070' },
+  expired:  { bg: '#E8E4DB', text: '#888070' },
 };
 
+const INV_STATUS_LABELS: Record<Invoice['status'], string> = {
+  draft:     'Draft',
+  finalized: 'Finalized',
+  cancelled: 'Cancelled',
+};
+
+const INV_STATUS_COLORS: Record<Invoice['status'], { bg: string; text: string }> = {
+  draft:     { bg: '#E8E4DB', text: '#5A5445' },
+  finalized: { bg: '#D9EFE2', text: '#1E6040' },
+  cancelled: { bg: '#F5DEDD', text: '#8C2820' },
+};
+
+const DOC_TYPE_LABELS: Record<Invoice['documentType'], string> = {
+  tax_invoice:    'Tax Invoice',
+  bill_of_supply: 'Bill of Supply',
+  non_gst_invoice: 'Non-GST Invoice',
+};
+
+// ─── Component ──────────────────────────────────────────────────────────────
+
 export default function DocumentsScreen() {
+  const params = useLocalSearchParams<{ tab?: string }>();
+  const router = useRouter();
   const scheme = useColorScheme();
   const theme = Colors[scheme === 'dark' ? 'dark' : 'light'];
 
-  const [quotations, setQuotations] = useState<Quotation[]>([]);
+  // Tab state
+  const activeTab: DocTab = params.tab === 'invoices' ? 'invoices' : 'quotations';
+
+
+
+  // Shared data
   const [clients, setClients] = useState<Client[]>([]);
-  const [selected, setSelected] = useState<Quotation | null>(null);
-  const [mode, setMode] = useState<ScreenMode>('list');
-  const [search, setSearch] = useState('');
   const [loading, setLoading] = useState(true);
-  const [saving, setSaving] = useState(false);
   const [loadError, setLoadError] = useState('');
+  const [saving, setSaving] = useState(false);
+
+  // Quotation state
+  const [quotations, setQuotations] = useState<Quotation[]>([]);
+  const [selectedQuotation, setSelectedQuotation] = useState<Quotation | null>(null);
+  const [quotationMode, setQuotationMode] = useState<QuotationMode>('list');
+  const [quotationSearch, setQuotationSearch] = useState('');
+
+  // Invoice state
+  const [invoices, setInvoices] = useState<Invoice[]>([]);
+  const [selectedInvoice, setSelectedInvoice] = useState<Invoice | null>(null);
+  const [invoiceMode, setInvoiceMode] = useState<InvoiceMode>('list');
+  const [invoiceSearch, setInvoiceSearch] = useState('');
+  const [convertPickerVisible, setConvertPickerVisible] = useState(false);
+
+  // ── Load ──────────────────────────────────────────────────────────────────
 
   const loadAll = useCallback(async () => {
     try {
       setLoadError('');
-      const [qs, cs] = await Promise.all([getQuotations(), getClients()]);
+      const [qs, invs, cs] = await Promise.all([
+        getQuotations(),
+        getInvoices(),
+        getClients(),
+      ]);
       setQuotations(qs);
+      setInvoices(invs);
       setClients(cs);
     } catch {
-      setLoadError('Could not load quotations. Tap to retry.');
+      setLoadError('Could not load data. Tap to retry.');
     } finally {
       setLoading(false);
     }
@@ -76,8 +163,10 @@ export default function DocumentsScreen() {
     void loadAll();
   }, [loadAll]);
 
-  const filtered = useMemo(() => {
-    const q = search.trim().toLowerCase();
+  // ── Filtered lists ────────────────────────────────────────────────────────
+
+  const filteredQuotations = useMemo(() => {
+    const q = quotationSearch.trim().toLowerCase();
     if (!q) return quotations;
     return quotations.filter((quot) => {
       const clientName =
@@ -85,20 +174,36 @@ export default function DocumentsScreen() {
       return (
         quot.quotationNumber.toLowerCase().includes(q) ||
         clientName.toLowerCase().includes(q) ||
-        STATUS_LABELS[quot.status].toLowerCase().includes(q)
+        Q_STATUS_LABELS[quot.status].toLowerCase().includes(q)
       );
     });
-  }, [quotations, search]);
+  }, [quotations, quotationSearch]);
 
-  // ── Handlers ──────────────────────────────────────────────────────────────
+  const filteredInvoices = useMemo(() => {
+    const q = invoiceSearch.trim().toLowerCase();
+    if (!q) return invoices;
+    return invoices.filter((inv) => {
+      const clientName =
+        inv.clientSnapshot?.name ?? inv.clientSnapshot?.businessName ?? '';
+      const num = inv.invoiceNumber ?? '';
+      return (
+        num.toLowerCase().includes(q) ||
+        clientName.toLowerCase().includes(q) ||
+        INV_STATUS_LABELS[inv.status].toLowerCase().includes(q) ||
+        DOC_TYPE_LABELS[inv.documentType].toLowerCase().includes(q)
+      );
+    });
+  }, [invoices, invoiceSearch]);
 
-  async function handleCreate(data: QuotationFormData) {
+  // ── Quotation handlers ────────────────────────────────────────────────────
+
+  async function handleCreateQuotation(data: QuotationFormData) {
     try {
       setSaving(true);
       const clientSnapshot = buildClientSnapshot(data.clientId, clients);
       await createQuotation(data, clientSnapshot);
       await loadAll();
-      setMode('list');
+      setQuotationMode('list');
     } catch {
       Alert.alert('Error', 'Could not save this quotation. Please try again.');
     } finally {
@@ -106,15 +211,15 @@ export default function DocumentsScreen() {
     }
   }
 
-  async function handleUpdate(data: QuotationFormData) {
-    if (!selected) return;
+  async function handleUpdateQuotation(data: QuotationFormData) {
+    if (!selectedQuotation) return;
     try {
       setSaving(true);
       const clientSnapshot = buildClientSnapshot(data.clientId, clients);
-      await updateQuotation(selected.id, data, clientSnapshot);
+      await updateQuotation(selectedQuotation.id, data, clientSnapshot);
       await loadAll();
-      setSelected(null);
-      setMode('list');
+      setSelectedQuotation(null);
+      setQuotationMode('list');
     } catch {
       Alert.alert('Error', 'Could not update this quotation. Please try again.');
     } finally {
@@ -122,11 +227,11 @@ export default function DocumentsScreen() {
     }
   }
 
-  function handleDelete() {
-    if (!selected) return;
+  function handleDeleteQuotation() {
+    if (!selectedQuotation) return;
     Alert.alert(
       'Delete quotation?',
-      `${selected.quotationNumber} will be permanently deleted.`,
+      `${selectedQuotation.quotationNumber} will be permanently deleted.`,
       [
         { text: 'Cancel', style: 'cancel' },
         {
@@ -134,10 +239,10 @@ export default function DocumentsScreen() {
           style: 'destructive',
           onPress: async () => {
             try {
-              await deleteQuotation(selected.id);
+              await deleteQuotation(selectedQuotation.id);
               await loadAll();
-              setSelected(null);
-              setMode('list');
+              setSelectedQuotation(null);
+              setQuotationMode('list');
             } catch {
               Alert.alert('Error', 'Could not delete this quotation.');
             }
@@ -147,212 +252,623 @@ export default function DocumentsScreen() {
     );
   }
 
-  function goBack() {
-    if (mode === 'edit') {
-      setMode('details');
+  function goBackQuotation() {
+    if (quotationMode === 'edit') {
+      setQuotationMode('details');
     } else {
-      setSelected(null);
-      setMode('list');
+      setSelectedQuotation(null);
+      setQuotationMode('list');
     }
   }
 
-  // ── Screen routing ─────────────────────────────────────────────────────────
+  // ── Invoice handlers ──────────────────────────────────────────────────────
+
+  async function handleCreateInvoice(data: InvoiceFormData) {
+    try {
+      setSaving(true);
+      const clientSnapshot = buildClientSnapshot(data.clientId, clients);
+      await createInvoice(data, DEFAULT_SUPPLIER, clientSnapshot, 'regular');
+      await loadAll();
+      setInvoiceMode('list');
+    } catch {
+      Alert.alert('Error', 'Could not save this invoice. Please try again.');
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function handleUpdateInvoice(data: InvoiceFormData) {
+    if (!selectedInvoice) return;
+    try {
+      setSaving(true);
+      const clientSnapshot = buildClientSnapshot(data.clientId, clients);
+      await updateInvoice(
+        selectedInvoice.id,
+        data,
+        DEFAULT_SUPPLIER,
+        clientSnapshot,
+        'regular'
+      );
+      await loadAll();
+      setSelectedInvoice(null);
+      setInvoiceMode('list');
+    } catch {
+      Alert.alert('Error', 'Could not update this invoice. Please try again.');
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  function handleDeleteInvoice() {
+    if (!selectedInvoice) return;
+    Alert.alert(
+      'Delete draft?',
+      'This draft invoice will be permanently deleted.',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Delete',
+          style: 'destructive',
+          onPress: async () => {
+            try {
+              await deleteInvoice(selectedInvoice.id);
+              await loadAll();
+              setSelectedInvoice(null);
+              setInvoiceMode('list');
+            } catch {
+              Alert.alert('Error', 'Could not delete this invoice.');
+            }
+          },
+        },
+      ]
+    );
+  }
+
+  function handleFinalizeInvoice() {
+    if (!selectedInvoice) return;
+    Alert.alert(
+      'Finalize invoice?',
+      'A statutory invoice number will be allocated. This action cannot be undone — the invoice will become immutable.\n\n⚠ Local numbering only. Not safe for statutory GST filing in multi-device environments. CA review required.',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Finalize',
+          onPress: async () => {
+            try {
+              const finalized = await finalizeInvoice(selectedInvoice.id);
+              await loadAll();
+              setSelectedInvoice(finalized);
+            } catch {
+              Alert.alert('Error', 'Could not finalize this invoice.');
+            }
+          },
+        },
+      ]
+    );
+  }
+
+  function handleCancelInvoice() {
+    if (!selectedInvoice) return;
+    Alert.alert(
+      'Cancel invoice?',
+      `${selectedInvoice.invoiceNumber ?? 'This invoice'} will be permanently cancelled. The invoice number will be retired and never reused.`,
+      [
+        { text: 'Go back', style: 'cancel' },
+        {
+          text: 'Cancel invoice',
+          style: 'destructive',
+          onPress: async () => {
+            try {
+              const cancelled = await cancelInvoice(selectedInvoice.id);
+              await loadAll();
+              setSelectedInvoice(cancelled);
+            } catch {
+              Alert.alert('Error', 'Could not cancel this invoice.');
+            }
+          },
+        },
+      ]
+    );
+  }
+
+  async function handleConvertQuotation(quotation: Quotation) {
+    setConvertPickerVisible(false);
+    try {
+      setSaving(true);
+      const clientSnapshot = buildClientSnapshot(quotation.clientId ?? '', clients);
+      // Default to Maharashtra (27) as place of supply — user must edit before finalizing.
+      await convertQuotationToInvoice(
+        quotation,
+        DEFAULT_SUPPLIER,
+        clientSnapshot,
+        'regular',
+        '27',
+        'tax_invoice'
+      );
+      await loadAll();
+      setInvoiceMode('list');
+      Alert.alert(
+        'Draft created',
+        'Invoice draft created from quotation. Review GST rates and place of supply before finalizing.',
+        [{ text: 'OK' }]
+      );
+    } catch {
+      Alert.alert('Error', 'Could not convert this quotation.');
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  function goBackInvoice() {
+    if (invoiceMode === 'edit') {
+      setInvoiceMode('details');
+    } else {
+      setSelectedInvoice(null);
+      setInvoiceMode('list');
+    }
+  }
+
+  // ── Render ────────────────────────────────────────────────────────────────
 
   const screenStyle = [styles.screen, { backgroundColor: theme.background }];
 
-  if (mode === 'add') {
+  // ── Quotation sub-screens ─────────────────────────────────────────────────
+
+  if (activeTab === 'quotations') {
+    if (quotationMode === 'add') {
+      return (
+        <View style={screenStyle}>
+          <View style={styles.content}>
+            <QuotationForm
+              clients={clients}
+              onSubmit={handleCreateQuotation}
+              onCancel={goBackQuotation}
+              submitLabel={saving ? 'Saving…' : 'Save quotation'}
+            />
+          </View>
+        </View>
+      );
+    }
+
+    if (quotationMode === 'edit' && selectedQuotation) {
+      const initialValues: QuotationFormData = {
+        clientId: selectedQuotation.clientId ?? '',
+        items: selectedQuotation.items.map((item) => ({
+          description: item.description,
+          quantity: String(item.quantity),
+          unitRate: String(item.unitRate),
+          discountPercent:
+            item.discountPercent > 0 ? String(item.discountPercent) : '',
+        })),
+        notes: selectedQuotation.notes ?? '',
+        discountPercent:
+          selectedQuotation.discountPercent > 0
+            ? String(selectedQuotation.discountPercent)
+            : '',
+      };
+      return (
+        <View style={screenStyle}>
+          <View style={styles.content}>
+            <QuotationForm
+              initialValues={initialValues}
+              clients={clients}
+              onSubmit={handleUpdateQuotation}
+              onCancel={goBackQuotation}
+              submitLabel={saving ? 'Updating…' : 'Update quotation'}
+            />
+          </View>
+        </View>
+      );
+    }
+
+    if (quotationMode === 'details' && selectedQuotation) {
+      return (
+        <View style={screenStyle}>
+          <ScrollView contentContainerStyle={styles.content}>
+            <Pressable onPress={goBackQuotation} hitSlop={8}>
+              <Text style={[styles.backLink, { color: theme.accent }]}>
+                ← Quotations
+              </Text>
+            </Pressable>
+
+            <View style={styles.detailHeader}>
+              <View style={styles.detailHeaderMain}>
+                <Text style={[styles.detailNumber, { color: theme.text }]}>
+                  {selectedQuotation.quotationNumber}
+                </Text>
+                <StatusBadge
+                  bg={Q_STATUS_COLORS[selectedQuotation.status].bg}
+                  text={Q_STATUS_COLORS[selectedQuotation.status].text}
+                  label={Q_STATUS_LABELS[selectedQuotation.status]}
+                />
+              </View>
+              <Text style={[styles.detailDate, { color: theme.textSecondary }]}>
+                Created {formatDate(selectedQuotation.createdAt)}
+              </Text>
+            </View>
+
+            {selectedQuotation.clientSnapshot ? (
+              <DetailCard theme={theme} title="Client">
+                <Text style={[styles.detailPrimary, { color: theme.text }]}>
+                  {selectedQuotation.clientSnapshot.name}
+                </Text>
+                {selectedQuotation.clientSnapshot.businessName ? (
+                  <Text style={[styles.detailSecondary, { color: theme.textSecondary }]}>
+                    {selectedQuotation.clientSnapshot.businessName}
+                  </Text>
+                ) : null}
+                <Text style={[styles.detailSecondary, { color: theme.textSecondary }]}>
+                  {selectedQuotation.clientSnapshot.phone}
+                </Text>
+              </DetailCard>
+            ) : null}
+
+            <DetailCard theme={theme} title="Line items">
+              {selectedQuotation.items.map((item, i) => (
+                <QLineItemRow
+                  key={item.id}
+                  item={item}
+                  theme={theme}
+                  isLast={i === selectedQuotation.items.length - 1}
+                />
+              ))}
+            </DetailCard>
+
+            <DetailCard theme={theme} title="Totals">
+              <TotalRow label="Subtotal" value={formatINR(selectedQuotation.subtotal)} theme={theme} />
+              {selectedQuotation.discountAmount > 0 ? (
+                <TotalRow
+                  label={`Discount (${selectedQuotation.discountPercent}%)`}
+                  value={`−${formatINR(selectedQuotation.discountAmount)}`}
+                  theme={theme}
+                  muted
+                />
+              ) : null}
+              <View style={[styles.totalsDivider, { backgroundColor: theme.border }]} />
+              <TotalRow label="Grand total" value={formatINR(selectedQuotation.grandTotal)} theme={theme} bold />
+            </DetailCard>
+
+            {selectedQuotation.notes ? (
+              <DetailCard theme={theme} title="Notes">
+                <Text style={[styles.notesText, { color: theme.text }]}>
+                  {selectedQuotation.notes}
+                </Text>
+              </DetailCard>
+            ) : null}
+
+            {selectedQuotation.status === 'draft' ? (
+              <View style={styles.detailActions}>
+                <Pressable
+                  onPress={() => setQuotationMode('edit')}
+                  style={[styles.actionBtn, { backgroundColor: theme.accent }]}
+                >
+                  <Text style={styles.actionBtnTextPrimary}>Edit quotation</Text>
+                </Pressable>
+                <Pressable
+                  onPress={handleDeleteQuotation}
+                  style={[styles.actionBtn, { borderWidth: 1, borderColor: theme.accent }]}
+                >
+                  <Text style={[styles.actionBtnTextOutline, { color: theme.accent }]}>
+                    Delete draft
+                  </Text>
+                </Pressable>
+              </View>
+            ) : null}
+          </ScrollView>
+        </View>
+      );
+    }
+
+    // Quotation list
+    return (
+      <View style={screenStyle}>
+        <ScrollView
+          keyboardShouldPersistTaps="handled"
+          contentContainerStyle={styles.content}
+        >
+          <TabSwitcher active={activeTab} onSwitch={(tab) => router.setParams({ tab })} theme={theme} />
+
+          <Text style={[styles.heading, { color: theme.text }]}>Quotations</Text>
+          <Text style={[styles.description, { color: theme.textSecondary }]}>
+            Estimates and proposals for your clients.
+          </Text>
+
+          <Pressable
+            onPress={() => setQuotationMode('add')}
+            style={[styles.addBtn, { backgroundColor: theme.accent }]}
+          >
+            <Text style={styles.addBtnText}>+ New quotation</Text>
+          </Pressable>
+
+          <TextInput
+            value={quotationSearch}
+            onChangeText={setQuotationSearch}
+            placeholder="Search number, client or status…"
+            placeholderTextColor={theme.muted}
+            style={[styles.searchInput, { color: theme.text, backgroundColor: theme.backgroundElement, borderColor: theme.border }]}
+          />
+
+          {loadError ? (
+            <Pressable onPress={() => void loadAll()}>
+              <Text style={[styles.errorRetry, { color: theme.accent }]}>{loadError}</Text>
+            </Pressable>
+          ) : null}
+
+          {loading ? (
+            <ActivityIndicator color={theme.accent} style={styles.loader} />
+          ) : filteredQuotations.length === 0 ? (
+            <EmptyState
+              isEmpty={quotations.length === 0}
+              emptyTitle="No quotations yet"
+              emptyDesc="Create your first quotation to send an estimate to a client."
+              filteredTitle="No matching quotations"
+              filteredDesc="Try a different number, client name or status."
+              theme={theme}
+            />
+          ) : (
+            <View style={styles.list}>
+              {filteredQuotations.map((q) => (
+                <Pressable
+                  key={q.id}
+                  onPress={() => { setSelectedQuotation(q); setQuotationMode('details'); }}
+                  style={[styles.card, { backgroundColor: theme.backgroundElement, borderColor: theme.border }]}
+                >
+                  <View style={styles.cardTop}>
+                    <View style={styles.cardMeta}>
+                      <Text style={[styles.cardNumber, { color: theme.text }]}>
+                        {q.quotationNumber}
+                      </Text>
+                      <StatusBadge
+                        bg={Q_STATUS_COLORS[q.status].bg}
+                        text={Q_STATUS_COLORS[q.status].text}
+                        label={Q_STATUS_LABELS[q.status]}
+                      />
+                    </View>
+                    <Text style={[styles.cardAmount, { color: theme.text }]}>
+                      {formatINR(q.grandTotal)}
+                    </Text>
+                  </View>
+                  <Text style={[styles.cardClient, { color: theme.textSecondary }]}>
+                    {q.clientSnapshot?.businessName ?? q.clientSnapshot?.name ?? 'No client'}
+                  </Text>
+                  <Text style={[styles.cardDate, { color: theme.muted }]}>
+                    {formatDate(q.createdAt)}
+                  </Text>
+                </Pressable>
+              ))}
+            </View>
+          )}
+        </ScrollView>
+      </View>
+    );
+  }
+
+  // ── Invoice sub-screens ───────────────────────────────────────────────────
+
+  if (invoiceMode === 'add') {
     return (
       <View style={screenStyle}>
         <View style={styles.content}>
-          <QuotationForm
+          <InvoiceForm
             clients={clients}
-            onSubmit={handleCreate}
-            onCancel={goBack}
-            submitLabel={saving ? 'Saving…' : 'Save quotation'}
+            supplierSnapshot={DEFAULT_SUPPLIER}
+            registrationStatus="regular"
+            onSubmit={handleCreateInvoice}
+            onCancel={goBackInvoice}
+            submitLabel={saving ? 'Saving…' : 'Save invoice'}
           />
         </View>
       </View>
     );
   }
 
-  if (mode === 'edit' && selected) {
-    const initialValues: QuotationFormData = {
-      clientId: selected.clientId ?? '',
-      items: selected.items.map((item) => ({
+  if (invoiceMode === 'edit' && selectedInvoice) {
+    const editInitial: InvoiceFormData = {
+      documentType: selectedInvoice.documentType,
+      clientId: selectedInvoice.clientId ?? '',
+      placeOfSupply: selectedInvoice.placeOfSupply,
+      items: selectedInvoice.items.map((item) => ({
         description: item.description,
+        hsnSac: item.hsnSac ?? '',
         quantity: String(item.quantity),
         unitRate: String(item.unitRate),
-        discountPercent:
-          item.discountPercent > 0 ? String(item.discountPercent) : '',
+        discountPercent: item.discountPercent > 0 ? String(item.discountPercent) : '',
+        supplyTreatment: item.supplyTreatment,
+        gstRatePercent: String(item.gstRatePercent),
       })),
-      notes: selected.notes ?? '',
-      discountPercent:
-        selected.discountPercent > 0 ? String(selected.discountPercent) : '',
+      notes: selectedInvoice.notes ?? '',
+      terms: selectedInvoice.terms ?? '',
     };
-
     return (
       <View style={screenStyle}>
         <View style={styles.content}>
-          <QuotationForm
-            initialValues={initialValues}
+          <InvoiceForm
+            initialValues={editInitial}
             clients={clients}
-            onSubmit={handleUpdate}
-            onCancel={goBack}
-            submitLabel={saving ? 'Updating…' : 'Update quotation'}
+            supplierSnapshot={DEFAULT_SUPPLIER}
+            registrationStatus="regular"
+            onSubmit={handleUpdateInvoice}
+            onCancel={goBackInvoice}
+            submitLabel={saving ? 'Updating…' : 'Update invoice'}
           />
         </View>
       </View>
     );
   }
 
-  if (mode === 'details' && selected) {
-    const statusStyle = STATUS_COLORS[selected.status];
-    const isDraft = selected.status === 'draft';
+  if (invoiceMode === 'details' && selectedInvoice) {
+    const inv = selectedInvoice;
+    const isDraft = inv.status === 'draft';
+    const isFinalized = inv.status === 'finalized';
+    const statusColors = INV_STATUS_COLORS[inv.status];
+    const summary = inv.taxSummary;
 
     return (
       <View style={screenStyle}>
         <ScrollView contentContainerStyle={styles.content}>
-          <Pressable onPress={goBack} hitSlop={8}>
-            <Text style={[styles.backLink, { color: theme.accent }]}>
-              ← Quotations
-            </Text>
+          <Pressable onPress={goBackInvoice} hitSlop={8}>
+            <Text style={[styles.backLink, { color: theme.accent }]}>← Invoices</Text>
           </Pressable>
 
           {/* Header */}
           <View style={styles.detailHeader}>
             <View style={styles.detailHeaderMain}>
               <Text style={[styles.detailNumber, { color: theme.text }]}>
-                {selected.quotationNumber}
+                {inv.invoiceNumber ?? 'Draft'}
               </Text>
-              <View
-                style={[
-                  styles.statusBadge,
-                  { backgroundColor: statusStyle.bg },
-                ]}
-              >
-                <Text style={[styles.statusText, { color: statusStyle.text }]}>
-                  {STATUS_LABELS[selected.status]}
-                </Text>
-              </View>
+              <StatusBadge
+                bg={statusColors.bg}
+                text={statusColors.text}
+                label={INV_STATUS_LABELS[inv.status]}
+              />
             </View>
-            <Text style={[styles.detailDate, { color: theme.textSecondary }]}>
-              Created {formatDate(selected.createdAt)}
+            <Text style={[styles.detailSecondary, { color: theme.textSecondary }]}>
+              {DOC_TYPE_LABELS[inv.documentType]}
             </Text>
+            <Text style={[styles.detailDate, { color: theme.textSecondary }]}>
+              Created {formatDate(inv.createdAt)}
+            </Text>
+            {inv.finalizedAt ? (
+              <Text style={[styles.detailDate, { color: theme.textSecondary }]}>
+                Finalized {formatDate(inv.finalizedAt)}
+              </Text>
+            ) : null}
+            {inv.cancelledAt ? (
+              <Text style={[styles.detailDate, { color: theme.textSecondary }]}>
+                Cancelled {formatDate(inv.cancelledAt)}
+              </Text>
+            ) : null}
+            {inv.sourceQuotationId ? (
+              <Text style={[styles.detailDate, { color: theme.muted }]}>
+                Converted from quotation
+              </Text>
+            ) : null}
           </View>
 
           {/* Client */}
-          {selected.clientSnapshot ? (
+          {inv.clientSnapshot ? (
             <DetailCard theme={theme} title="Client">
               <Text style={[styles.detailPrimary, { color: theme.text }]}>
-                {selected.clientSnapshot.name}
+                {inv.clientSnapshot.name}
               </Text>
-              {selected.clientSnapshot.businessName ? (
-                <Text
-                  style={[styles.detailSecondary, { color: theme.textSecondary }]}
-                >
-                  {selected.clientSnapshot.businessName}
+              {inv.clientSnapshot.businessName ? (
+                <Text style={[styles.detailSecondary, { color: theme.textSecondary }]}>
+                  {inv.clientSnapshot.businessName}
                 </Text>
               ) : null}
-              <Text
-                style={[styles.detailSecondary, { color: theme.textSecondary }]}
-              >
-                {selected.clientSnapshot.phone}
-              </Text>
-              {selected.clientSnapshot.email ? (
-                <Text
-                  style={[styles.detailSecondary, { color: theme.textSecondary }]}
-                >
-                  {selected.clientSnapshot.email}
-                </Text>
-              ) : null}
-              {selected.clientSnapshot.billingAddress ? (
-                <Text
-                  style={[styles.detailSecondary, { color: theme.textSecondary }]}
-                >
-                  {selected.clientSnapshot.billingAddress}
+              {inv.clientSnapshot.gstin ? (
+                <Text style={[styles.detailSecondary, { color: theme.textSecondary }]}>
+                  GSTIN: {inv.clientSnapshot.gstin}
                 </Text>
               ) : null}
             </DetailCard>
           ) : null}
 
+          {/* Supply info */}
+          <DetailCard theme={theme} title="Supply details">
+            <Text style={[styles.detailSecondary, { color: theme.textSecondary }]}>
+              Place of supply: {inv.placeOfSupply}
+            </Text>
+            <Text style={[styles.detailSecondary, { color: theme.textSecondary }]}>
+              {inv.isInterState ? 'Inter-state — IGST' : 'Intra-state — CGST + SGST'}
+            </Text>
+            {inv.financialYear ? (
+              <Text style={[styles.detailSecondary, { color: theme.textSecondary }]}>
+                Financial year: {inv.financialYear}
+              </Text>
+            ) : null}
+          </DetailCard>
+
           {/* Line items */}
           <DetailCard theme={theme} title="Line items">
-            {selected.items.map((item, i) => (
-              <LineItemRow
+            {inv.items.map((item, i) => (
+              <InvLineItemRow
                 key={item.id}
                 item={item}
+                isInterState={inv.isInterState}
                 theme={theme}
-                isLast={i === selected.items.length - 1}
+                isLast={i === inv.items.length - 1}
               />
             ))}
           </DetailCard>
 
-          {/* Totals */}
-          <DetailCard theme={theme} title="Totals">
-            <TotalRow
-              label="Subtotal"
-              value={formatINR(selected.subtotal)}
-              theme={theme}
-            />
-            {selected.discountAmount > 0 ? (
-              <TotalRow
-                label={`Discount (${selected.discountPercent}%)`}
-                value={`−${formatINR(selected.discountAmount)}`}
-                theme={theme}
-                muted
-              />
-            ) : null}
-            <View
-              style={[
-                styles.totalsDivider,
-                { backgroundColor: theme.border },
-              ]}
-            />
-            <TotalRow
-              label="Grand total"
-              value={formatINR(selected.grandTotal)}
-              theme={theme}
-              bold
-            />
+          {/* Tax breakdown */}
+          <DetailCard theme={theme} title="Tax breakdown">
+            <TotalRow label="Taxable value" value={formatINR(summary.taxableTotal)} theme={theme} />
+            {inv.isInterState ? (
+              <TotalRow label="IGST" value={formatINR(summary.totalIgst)} theme={theme} />
+            ) : (
+              <>
+                <TotalRow label="CGST" value={formatINR(summary.totalCgst)} theme={theme} />
+                <TotalRow label="SGST" value={formatINR(summary.totalSgst)} theme={theme} />
+              </>
+            )}
+            <View style={[styles.totalsDivider, { backgroundColor: theme.border }]} />
+            <TotalRow label="Grand total" value={formatINR(summary.grandTotal)} theme={theme} bold />
           </DetailCard>
 
-          {/* Notes */}
-          {selected.notes ? (
+          {/* Notes / Terms */}
+          {inv.notes ? (
             <DetailCard theme={theme} title="Notes">
-              <Text style={[styles.notesText, { color: theme.text }]}>
-                {selected.notes}
-              </Text>
+              <Text style={[styles.notesText, { color: theme.text }]}>{inv.notes}</Text>
+            </DetailCard>
+          ) : null}
+          {inv.terms ? (
+            <DetailCard theme={theme} title="Terms & conditions">
+              <Text style={[styles.notesText, { color: theme.text }]}>{inv.terms}</Text>
             </DetailCard>
           ) : null}
 
-          {/* Actions — only drafts can be edited or deleted */}
-          {isDraft ? (
-            <View style={styles.detailActions}>
+          {/* Disclaimer */}
+          <View style={[styles.disclaimer, { backgroundColor: theme.backgroundElement, borderColor: theme.border }]}>
+            <Text style={[styles.disclaimerText, { color: theme.muted }]}>
+              ⚠ Local device storage only. Not safe for statutory GST filing in multi-device environments. CA review required before use.
+            </Text>
+          </View>
+
+          {/* Actions */}
+          <View style={styles.detailActions}>
+            {isDraft ? (
+              <>
+                <Pressable
+                  onPress={() => setInvoiceMode('edit')}
+                  style={[styles.actionBtn, { backgroundColor: theme.accent }]}
+                >
+                  <Text style={styles.actionBtnTextPrimary}>Edit invoice</Text>
+                </Pressable>
+                <Pressable
+                  onPress={handleFinalizeInvoice}
+                  style={[styles.actionBtn, { backgroundColor: theme.success }]}
+                >
+                  <Text style={styles.actionBtnTextPrimary}>Finalize &amp; number</Text>
+                </Pressable>
+                <Pressable
+                  onPress={handleDeleteInvoice}
+                  style={[styles.actionBtn, { borderWidth: 1, borderColor: theme.accent }]}
+                >
+                  <Text style={[styles.actionBtnTextOutline, { color: theme.accent }]}>
+                    Delete draft
+                  </Text>
+                </Pressable>
+              </>
+            ) : null}
+            {isFinalized ? (
               <Pressable
-                onPress={() => setMode('edit')}
-                style={[styles.actionBtn, { backgroundColor: theme.accent }]}
-              >
-                <Text style={styles.actionBtnTextPrimary}>Edit quotation</Text>
-              </Pressable>
-              <Pressable
-                onPress={handleDelete}
-                style={[
-                  styles.actionBtn,
-                  { borderWidth: 1, borderColor: theme.accent },
-                ]}
+                onPress={handleCancelInvoice}
+                style={[styles.actionBtn, { borderWidth: 1, borderColor: theme.accent }]}
               >
                 <Text style={[styles.actionBtnTextOutline, { color: theme.accent }]}>
-                  Delete draft
+                  Cancel invoice
                 </Text>
               </Pressable>
-            </View>
-          ) : null}
+            ) : null}
+          </View>
         </ScrollView>
       </View>
     );
   }
 
-  // ── List view ──────────────────────────────────────────────────────────────
+  // ── Invoice list ──────────────────────────────────────────────────────────
 
   return (
     <View style={screenStyle}>
@@ -360,120 +876,204 @@ export default function DocumentsScreen() {
         keyboardShouldPersistTaps="handled"
         contentContainerStyle={styles.content}
       >
-        <Text style={[styles.heading, { color: theme.text }]}>Quotations</Text>
+        <TabSwitcher active={activeTab} onSwitch={(tab) => router.setParams({ tab })} theme={theme} />
+
+        <Text style={[styles.heading, { color: theme.text }]}>Invoices</Text>
         <Text style={[styles.description, { color: theme.textSecondary }]}>
-          Estimates and proposals for your clients.
+          GST invoices for your clients.
         </Text>
 
-        <Pressable
-          onPress={() => setMode('add')}
-          style={[styles.addBtn, { backgroundColor: theme.accent }]}
-        >
-          <Text style={styles.addBtnText}>+ New quotation</Text>
-        </Pressable>
+        <View style={styles.addRow}>
+          <Pressable
+            onPress={() => setInvoiceMode('add')}
+            style={[styles.addBtn, styles.addBtnFlex, { backgroundColor: theme.accent }]}
+          >
+            <Text style={styles.addBtnText}>+ New invoice</Text>
+          </Pressable>
+          <Pressable
+            onPress={() => setConvertPickerVisible(true)}
+            style={[
+              styles.addBtn,
+              styles.addBtnFlex,
+              { borderWidth: 1, borderColor: theme.accent, backgroundColor: 'transparent' },
+            ]}
+          >
+            <Text style={[styles.addBtnText, { color: theme.accent }]}>
+              Convert quotation
+            </Text>
+          </Pressable>
+        </View>
 
         <TextInput
-          value={search}
-          onChangeText={setSearch}
+          value={invoiceSearch}
+          onChangeText={setInvoiceSearch}
           placeholder="Search number, client or status…"
           placeholderTextColor={theme.muted}
-          style={[
-            styles.searchInput,
-            {
-              color: theme.text,
-              backgroundColor: theme.backgroundElement,
-              borderColor: theme.border,
-            },
-          ]}
+          style={[styles.searchInput, { color: theme.text, backgroundColor: theme.backgroundElement, borderColor: theme.border }]}
         />
 
         {loadError ? (
           <Pressable onPress={() => void loadAll()}>
-            <Text style={[styles.errorRetry, { color: theme.accent }]}>
-              {loadError}
-            </Text>
+            <Text style={[styles.errorRetry, { color: theme.accent }]}>{loadError}</Text>
           </Pressable>
         ) : null}
 
         {loading ? (
           <ActivityIndicator color={theme.accent} style={styles.loader} />
-        ) : filtered.length === 0 ? (
+        ) : filteredInvoices.length === 0 ? (
           <EmptyState
-            isEmpty={quotations.length === 0}
+            isEmpty={invoices.length === 0}
+            emptyTitle="No invoices yet"
+            emptyDesc="Create your first invoice or convert a quotation."
+            filteredTitle="No matching invoices"
+            filteredDesc="Try a different number, client name, or status."
             theme={theme}
           />
         ) : (
           <View style={styles.list}>
-            {filtered.map((q) => (
-              <QuotationCard
-                key={q.id}
-                quotation={q}
-                theme={theme}
-                onPress={() => {
-                  setSelected(q);
-                  setMode('details');
-                }}
-              />
-            ))}
+            {filteredInvoices.map((inv) => {
+              const statusColors = INV_STATUS_COLORS[inv.status];
+              const clientLabel =
+                inv.clientSnapshot?.businessName ??
+                inv.clientSnapshot?.name ??
+                'No client';
+              return (
+                <Pressable
+                  key={inv.id}
+                  onPress={() => { setSelectedInvoice(inv); setInvoiceMode('details'); }}
+                  style={[styles.card, { backgroundColor: theme.backgroundElement, borderColor: theme.border }]}
+                >
+                  <View style={styles.cardTop}>
+                    <View style={styles.cardMeta}>
+                      <Text style={[styles.cardNumber, { color: theme.text }]}>
+                        {inv.invoiceNumber ?? 'Draft'}
+                      </Text>
+                      <StatusBadge
+                        bg={statusColors.bg}
+                        text={statusColors.text}
+                        label={INV_STATUS_LABELS[inv.status]}
+                      />
+                    </View>
+                    <Text style={[styles.cardAmount, { color: theme.text }]}>
+                      {formatINR(inv.taxSummary.grandTotal)}
+                    </Text>
+                  </View>
+                  <Text style={[styles.cardClient, { color: theme.textSecondary }]}>
+                    {clientLabel}
+                  </Text>
+                  <Text style={[styles.cardDate, { color: theme.muted }]}>
+                    {DOC_TYPE_LABELS[inv.documentType]} · {formatDate(inv.createdAt)}
+                  </Text>
+                </Pressable>
+              );
+            })}
           </View>
         )}
       </ScrollView>
+
+      {/* Convert-from-quotation picker */}
+      <Modal
+        visible={convertPickerVisible}
+        animationType="slide"
+        presentationStyle="pageSheet"
+        onRequestClose={() => setConvertPickerVisible(false)}
+      >
+        <View style={[styles.modalContainer, { backgroundColor: theme.background }]}>
+          <View style={[styles.pickerHeader, { borderBottomColor: theme.border }]}>
+            <Text style={[styles.pickerTitle, { color: theme.text }]}>
+              Select quotation to convert
+            </Text>
+            <Pressable onPress={() => setConvertPickerVisible(false)} hitSlop={8}>
+              <Text style={[styles.pickerClose, { color: theme.accent }]}>Cancel</Text>
+            </Pressable>
+          </View>
+          {quotations.length === 0 ? (
+            <View style={styles.pickerEmpty}>
+              <Text style={[styles.pickerEmptyText, { color: theme.textSecondary }]}>
+                No quotations available to convert.
+              </Text>
+            </View>
+          ) : (
+            <ScrollView>
+              {quotations.map((q) => (
+                <Pressable
+                  key={q.id}
+                  onPress={() => void handleConvertQuotation(q)}
+                  style={[styles.pickerRow, { borderBottomColor: theme.border }]}
+                >
+                  <View style={styles.pickerRowMain}>
+                    <Text style={[styles.pickerRowNumber, { color: theme.text }]}>
+                      {q.quotationNumber}
+                    </Text>
+                    <Text style={[styles.pickerRowAmount, { color: theme.text }]}>
+                      {formatINR(q.grandTotal)}
+                    </Text>
+                  </View>
+                  <Text style={[styles.pickerRowMeta, { color: theme.textSecondary }]}>
+                    {q.clientSnapshot?.name ?? 'No client'} · {Q_STATUS_LABELS[q.status]}
+                  </Text>
+                </Pressable>
+              ))}
+            </ScrollView>
+          )}
+        </View>
+      </Modal>
     </View>
   );
 }
 
-// ── Pure sub-components ──────────────────────────────────────────────────────
+// ── Pure sub-components ───────────────────────────────────────────────────────
 
-function QuotationCard({
-  quotation,
+function TabSwitcher({
+  active,
+  onSwitch,
   theme,
-  onPress,
 }: {
-  quotation: Quotation;
+  active: DocTab;
+  onSwitch: (tab: DocTab) => void;
   theme: (typeof Colors)[keyof typeof Colors];
-  onPress: () => void;
 }) {
-  const statusStyle = STATUS_COLORS[quotation.status];
-  const clientLabel =
-    quotation.clientSnapshot?.businessName ??
-    quotation.clientSnapshot?.name ??
-    'No client';
-
   return (
-    <Pressable
-      onPress={onPress}
-      style={[
-        styles.card,
-        {
-          backgroundColor: theme.backgroundElement,
-          borderColor: theme.border,
-        },
-      ]}
-    >
-      <View style={styles.cardTop}>
-        <View style={styles.cardMeta}>
-          <Text style={[styles.cardNumber, { color: theme.text }]}>
-            {quotation.quotationNumber}
-          </Text>
-          <View
-            style={[styles.statusBadge, { backgroundColor: statusStyle.bg }]}
+    <View style={[styles.tabBar, { borderBottomColor: theme.border }]}>
+      {(['quotations', 'invoices'] as DocTab[]).map((tab) => {
+        const isActive = active === tab;
+        return (
+          <Pressable
+            key={tab}
+            onPress={() => onSwitch(tab)}
+            style={[
+              styles.tabItem,
+              isActive && [styles.tabItemActive, { borderBottomColor: theme.accent }],
+            ]}
           >
-            <Text style={[styles.statusText, { color: statusStyle.text }]}>
-              {STATUS_LABELS[quotation.status]}
+            <Text
+              style={[
+                styles.tabLabel,
+                { color: isActive ? theme.accent : theme.textSecondary },
+              ]}
+            >
+              {tab === 'quotations' ? 'Quotations' : 'Invoices'}
             </Text>
-          </View>
-        </View>
-        <Text style={[styles.cardAmount, { color: theme.text }]}>
-          {formatINR(quotation.grandTotal)}
-        </Text>
-      </View>
-      <Text style={[styles.cardClient, { color: theme.textSecondary }]}>
-        {clientLabel}
-      </Text>
-      <Text style={[styles.cardDate, { color: theme.muted }]}>
-        {formatDate(quotation.createdAt)}
-      </Text>
-    </Pressable>
+          </Pressable>
+        );
+      })}
+    </View>
+  );
+}
+
+function StatusBadge({
+  bg,
+  text,
+  label,
+}: {
+  bg: string;
+  text: string;
+  label: string;
+}) {
+  return (
+    <View style={[styles.statusBadge, { backgroundColor: bg }]}>
+      <Text style={[styles.statusText, { color: text }]}>{label}</Text>
+    </View>
   );
 }
 
@@ -494,49 +1094,11 @@ function DetailCard({
       <View
         style={[
           styles.detailCard,
-          {
-            backgroundColor: theme.backgroundElement,
-            borderColor: theme.border,
-          },
+          { backgroundColor: theme.backgroundElement, borderColor: theme.border },
         ]}
       >
         {children}
       </View>
-    </View>
-  );
-}
-
-function LineItemRow({
-  item,
-  theme,
-  isLast,
-}: {
-  item: QuotationItem;
-  theme: (typeof Colors)[keyof typeof Colors];
-  isLast: boolean;
-}) {
-  return (
-    <View
-      style={[
-        styles.lineItem,
-        !isLast && {
-          borderBottomWidth: StyleSheet.hairlineWidth,
-          borderBottomColor: theme.border,
-        },
-      ]}
-    >
-      <View style={styles.lineItemMain}>
-        <Text style={[styles.lineItemDesc, { color: theme.text }]}>
-          {item.description}
-        </Text>
-        <Text style={[styles.lineItemTotal, { color: theme.text }]}>
-          {formatINR(item.total)}
-        </Text>
-      </View>
-      <Text style={[styles.lineItemMeta, { color: theme.textSecondary }]}>
-        {item.quantity} × {formatINR(item.unitRate)}
-        {item.discountPercent > 0 ? ` − ${item.discountPercent}%` : ''}
-      </Text>
     </View>
   );
 }
@@ -557,15 +1119,75 @@ function TotalRow({
   const color = muted ? theme.textSecondary : theme.text;
   return (
     <View style={styles.totalsRow}>
-      <Text
-        style={[styles.totalsLabel, { color }, bold && styles.totalsBold]}
-      >
+      <Text style={[styles.totalsLabel, { color }, bold && styles.totalsBold]}>
         {label}
       </Text>
-      <Text
-        style={[styles.totalsValue, { color }, bold && styles.totalsBold]}
-      >
+      <Text style={[styles.totalsValue, { color }, bold && styles.totalsBold]}>
         {value}
+      </Text>
+    </View>
+  );
+}
+
+function QLineItemRow({
+  item,
+  theme,
+  isLast,
+}: {
+  item: QuotationItem;
+  theme: (typeof Colors)[keyof typeof Colors];
+  isLast: boolean;
+}) {
+  return (
+    <View
+      style={[
+        styles.lineItem,
+        !isLast && { borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: theme.border },
+      ]}
+    >
+      <View style={styles.lineItemMain}>
+        <Text style={[styles.lineItemDesc, { color: theme.text }]}>{item.description}</Text>
+        <Text style={[styles.lineItemTotal, { color: theme.text }]}>{formatINR(item.total)}</Text>
+      </View>
+      <Text style={[styles.lineItemMeta, { color: theme.textSecondary }]}>
+        {item.quantity} × {formatINR(item.unitRate)}
+        {item.discountPercent > 0 ? ` − ${item.discountPercent}%` : ''}
+      </Text>
+    </View>
+  );
+}
+
+function InvLineItemRow({
+  item,
+  isInterState,
+  theme,
+  isLast,
+}: {
+  item: Invoice['items'][number];
+  isInterState: boolean;
+  theme: (typeof Colors)[keyof typeof Colors];
+  isLast: boolean;
+}) {
+  return (
+    <View
+      style={[
+        styles.lineItem,
+        !isLast && { borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: theme.border },
+      ]}
+    >
+      <View style={styles.lineItemMain}>
+        <Text style={[styles.lineItemDesc, { color: theme.text }]}>{item.description}</Text>
+        <Text style={[styles.lineItemTotal, { color: theme.text }]}>{formatINR(item.lineTotal)}</Text>
+      </View>
+      <Text style={[styles.lineItemMeta, { color: theme.textSecondary }]}>
+        {item.quantity} × {formatINR(item.unitRate)}
+        {item.discountPercent > 0 ? ` − ${item.discountPercent}%` : ''}
+        {item.supplyTreatment === 'taxable'
+          ? isInterState
+            ? ` · IGST ${item.gstRatePercent}%`
+            : ` · CGST ${item.gstRatePercent / 2}% + SGST ${item.gstRatePercent / 2}%`
+          : ` · ${item.supplyTreatment === 'exempt' ? 'Exempt' : 'Non-GST'}`}
+        {item.hsnSac ? ` · ${item.hsnSac}` : ''}
       </Text>
     </View>
   );
@@ -573,34 +1195,32 @@ function TotalRow({
 
 function EmptyState({
   isEmpty,
+  emptyTitle,
+  emptyDesc,
+  filteredTitle,
+  filteredDesc,
   theme,
 }: {
   isEmpty: boolean;
+  emptyTitle: string;
+  emptyDesc: string;
+  filteredTitle: string;
+  filteredDesc: string;
   theme: (typeof Colors)[keyof typeof Colors];
 }) {
   return (
-    <View
-      style={[
-        styles.emptyCard,
-        {
-          backgroundColor: theme.backgroundElement,
-          borderColor: theme.border,
-        },
-      ]}
-    >
+    <View style={[styles.emptyCard, { backgroundColor: theme.backgroundElement, borderColor: theme.border }]}>
       <Text style={[styles.emptyTitle, { color: theme.text }]}>
-        {isEmpty ? 'No quotations yet' : 'No matching quotations'}
+        {isEmpty ? emptyTitle : filteredTitle}
       </Text>
       <Text style={[styles.emptyDescription, { color: theme.textSecondary }]}>
-        {isEmpty
-          ? 'Create your first quotation to send an estimate to a client.'
-          : 'Try searching with a different number, client name or status.'}
+        {isEmpty ? emptyDesc : filteredDesc}
       </Text>
     </View>
   );
 }
 
-// ── Utilities ────────────────────────────────────────────────────────────────
+// ── Utilities ──────────────────────────────────────────────────────────────
 
 function buildClientSnapshot(
   clientId: string,
@@ -620,15 +1240,14 @@ function buildClientSnapshot(
 }
 
 function formatDate(iso: string): string {
-  const date = new Date(iso);
-  return date.toLocaleDateString('en-IN', {
+  return new Date(iso).toLocaleDateString('en-IN', {
     day: 'numeric',
     month: 'short',
     year: 'numeric',
   });
 }
 
-// ── Styles ───────────────────────────────────────────────────────────────────
+// ── Styles ─────────────────────────────────────────────────────────────────
 
 const styles = StyleSheet.create({
   screen: {
@@ -639,9 +1258,27 @@ const styles = StyleSheet.create({
     width: '100%',
     maxWidth: MaxContentWidth,
     alignSelf: 'center',
-    paddingTop: Spacing.five,
+    paddingTop: Spacing.three,
     paddingBottom: Spacing.six,
     flexGrow: 1,
+  },
+  tabBar: {
+    flexDirection: 'row',
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    marginBottom: Spacing.four,
+  },
+  tabItem: {
+    flex: 1,
+    paddingVertical: Spacing.two + 2,
+    alignItems: 'center',
+  },
+  tabItemActive: {
+    borderBottomWidth: 2,
+  },
+  tabLabel: {
+    fontFamily: Fonts.sans,
+    fontSize: 14,
+    fontWeight: '600',
   },
   heading: {
     fontFamily: Fonts.sans,
@@ -655,12 +1292,21 @@ const styles = StyleSheet.create({
     lineHeight: 22,
     marginBottom: Spacing.four,
   },
+  addRow: {
+    flexDirection: 'row',
+    gap: Spacing.two,
+    marginBottom: Spacing.three,
+  },
   addBtn: {
     minHeight: 48,
     borderRadius: 6,
     alignItems: 'center',
     justifyContent: 'center',
     marginBottom: Spacing.three,
+  },
+  addBtnFlex: {
+    flex: 1,
+    marginBottom: 0,
   },
   addBtnText: {
     color: '#FFFFFF',
@@ -774,6 +1420,7 @@ const styles = StyleSheet.create({
   detailDate: {
     fontFamily: Fonts.sans,
     fontSize: 13,
+    marginTop: 2,
   },
   detailSection: {
     marginBottom: Spacing.three,
@@ -853,6 +1500,17 @@ const styles = StyleSheet.create({
     fontSize: 14,
     lineHeight: 22,
   },
+  disclaimer: {
+    borderWidth: 1,
+    borderRadius: 6,
+    padding: Spacing.two,
+    marginBottom: Spacing.three,
+  },
+  disclaimerText: {
+    fontFamily: Fonts.sans,
+    fontSize: 12,
+    lineHeight: 18,
+  },
   detailActions: {
     gap: Spacing.two,
     marginTop: Spacing.four,
@@ -873,5 +1531,57 @@ const styles = StyleSheet.create({
     fontFamily: Fonts.sans,
     fontSize: 14,
     fontWeight: '600',
+  },
+  modalContainer: {
+    flex: 1,
+  },
+  pickerHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    padding: Spacing.three,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+  },
+  pickerTitle: {
+    fontFamily: Fonts.sans,
+    fontSize: 17,
+    fontWeight: '700',
+  },
+  pickerClose: {
+    fontFamily: Fonts.sans,
+    fontSize: 15,
+    fontWeight: '600',
+  },
+  pickerEmpty: {
+    padding: Spacing.five,
+    alignItems: 'center',
+  },
+  pickerEmptyText: {
+    fontFamily: Fonts.sans,
+    fontSize: 15,
+  },
+  pickerRow: {
+    paddingHorizontal: Spacing.three,
+    paddingVertical: Spacing.three,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+  },
+  pickerRowMain: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    marginBottom: Spacing.one,
+  },
+  pickerRowNumber: {
+    fontFamily: Fonts.sans,
+    fontSize: 15,
+    fontWeight: '700',
+  },
+  pickerRowAmount: {
+    fontFamily: Fonts.sans,
+    fontSize: 15,
+    fontWeight: '700',
+  },
+  pickerRowMeta: {
+    fontFamily: Fonts.sans,
+    fontSize: 13,
   },
 });

@@ -2,6 +2,81 @@
 
 All notable project changes are recorded here.
 
+## 2026-12-13 (session 2)
+
+### Added — GST-aware Invoice Management
+
+**Types and data model** (`src/features/invoices/types.ts`)
+- `GSTRegistrationStatus`: `regular | composition | unregistered`.
+- `SupplyTreatment`: `taxable | exempt | non_gst`.
+- `InvoiceDocumentType`: `tax_invoice | bill_of_supply | non_gst_invoice`.
+- `SupplierSnapshot`: name, businessName, GSTIN, address, stateCode — stored inline.
+- `InvoiceItem`: full computed line item with `taxableValue`, `taxAmount`, `cgst`, `sgst`, `igst`, `lineTotal`.
+- `InvoiceItemFormData`: raw string inputs for the item form.
+- `InvoiceTaxSummary`: document-level aggregated tax totals.
+- `Invoice`: full invoice record with `invoiceNumber` (null until finalized), `financialYear`, `status`, `isInterState`, `sourceQuotationId`.
+- `InvoiceFormData`: raw form data before validation.
+- `INDIA_STATE_CODES`: 37 GST state/UT codes with names.
+- `PERMITTED_GST_RATES`: 12 permitted rates (0, 0.1, 0.25, 1, 1.5, 3, 5, 6, 7.5, 12, 18, 28).
+- Monetary rounding policy, CA-review assumptions, and production Supabase RPC requirement documented inline.
+
+**GST calculation engine** (`src/features/invoices/gst-calculations.ts`)
+- `determineIsInterState`: compares supplier state code to place of supply; null/empty → conservative inter-state.
+- `calcItemTaxableValue`: `round2(qty × rate × (1 − disc/100))`.
+- `calcItemTax`: CGST+SGST (intra-state) or IGST (inter-state); zero for exempt/non-GST supplies.
+- `calcInvoiceItem`: builds a full `InvoiceItem` from form data.
+- `calcInvoiceTotals`: aggregates item fields into `InvoiceTaxSummary` with `round2` on each total.
+- `calcLiveInvoiceSummary`: live preview from raw form items.
+
+**Validation** (`src/features/invoices/validation.ts`)
+- `validateGSTIN`: structural regex + state-code lookup (format only; no checksum or GSTN API).
+- `stateCodeFromGSTIN`: extracts two-digit state code from a valid GSTIN.
+- `validateHSNSAC`: 4–8 numeric digits; empty is valid (optional field).
+- `validateStateCode`: must be in `INDIA_STATE_CODES`.
+- `validateGSTRate`: must be a `PERMITTED_GST_RATES` member.
+- `permittedDocumentTypes`: returns permitted types for a given registration status.
+- `validateDocumentTypeEligibility`: enforces regular/composition/unregistered rules.
+- `validateInvoiceItem`: all numeric fields, supply treatment vs document type, GST rate for treatment.
+- `validateInvoiceForm`: full form validation including notes/terms length.
+- `isInvoiceFormValid`, `firstInvoiceFormError` helpers.
+
+**Storage** (`src/features/invoices/invoice-storage.ts`)
+- AsyncStorage keys: `@quoteflow/invoices`, `@quoteflow/invoice_sequence` (JSON map).
+- `createInvoice`, `updateInvoice`, `deleteInvoice`, `getInvoices`, `getInvoiceById`.
+- `finalizeInvoice`: allocates `INV-YYYY-YY-NNNN` number atomically; makes invoice immutable.
+- `cancelInvoice`: sets status to `cancelled`; retains number permanently; rejects drafts.
+- `convertQuotationToInvoice`: creates draft from quotation without modifying source; sets `sourceQuotationId`; defaults GST rate to 18% for user review.
+- `financialYearForDate`, `currentFinancialYear`, `getSequenceMap`.
+- `InvoiceValidationError`, `InvoiceNotFoundError`, `InvoiceImmutableError`, `InvoiceCancelledError`.
+- Sequence corruption guard: malformed/negative/NaN values reset to 0.
+- Documented: local numbering is not safe for multi-device statutory invoicing; Supabase RPC spec provided.
+
+**UI components**
+- `InvoiceItemForm` (`src/features/invoices/invoice-item-form.tsx`): modal sheet for a single line item — supply treatment chips, GST rate horizontal scroll picker, live CGST+SGST/IGST breakdown preview.
+- `InvoiceForm` (`src/features/invoices/invoice-form.tsx`): full invoice form — document type radio selector (filtered by registration status), place-of-supply state picker modal (all 37 codes), client chip selector, line items with GST meta, live tax summary (CGST+SGST or IGST), notes and terms fields.
+
+**Invoice screen** (`src/app/documents.tsx`)
+- Replaced single-tab Quotations screen with a Quotations | Invoices tab switcher.
+- Quotations tab: behaviour unchanged.
+- Invoices tab: list with search (number/client/status/document type), empty state, invoice cards.
+- Invoice detail: client snapshot, supply details (place, intra/inter, FY), line items with GST breakdown per item, full tax summary, notes/terms, in-app disclaimer.
+- Create invoice via `InvoiceForm`.
+- Convert from quotation: picker modal listing all quotations; creates draft with defaults.
+- Edit draft, delete draft.
+- Finalize with confirmation Alert (includes statutory limitation warning).
+- Cancel finalized invoice with confirmation Alert (number retired permanently).
+
+**Tests** (`src/features/invoices/__tests__/`)
+- `gst-calculations-test.ts`: 52 tests — `determineIsInterState`, `calcItemTaxableValue`, `calcItemTax` (taxable/exempt/non-GST × intra/inter), `calcInvoiceItem`, `calcInvoiceTotals`, `calcLiveInvoiceSummary`, rounding boundaries.
+- `validation-test.ts`: 82 tests — GSTIN structural validation, HSN/SAC, state codes, GST rates, document type eligibility, item validation (all fields), form validation, `isInvoiceFormValid`, `firstInvoiceFormError`.
+- `invoice-storage-test.ts`: 77 tests — `financialYearForDate`, CRUD, immutability, finalization (number format/sequence/immutability), cancellation, number-never-reused, sequence corruption guard, financial-year transitions, quotation conversion, `getSequenceMap`.
+- **211 new tests. 337 total across 6 suites, all passing.**
+
+### Changed
+- `src/app/documents.tsx`: replaced Quotations-only screen with combined Quotations | Invoices tabbed screen.
+
+---
+
 ## 2026-12-13
 
 ### Added — Quotation Management

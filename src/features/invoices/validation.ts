@@ -21,11 +21,10 @@
  */
 
 import type {
-  GSTRegistrationStatus,
-  InvoiceDocumentType,
-  InvoiceFormData,
-  InvoiceItemFormData,
-  PERMITTED_GST_RATES,
+    GSTRegistrationStatus,
+    InvoiceDocumentType,
+    InvoiceFormData,
+    InvoiceItemFormData,
 } from './types';
 import { INDIA_STATE_CODES, PERMITTED_GST_RATES as RATES } from './types';
 

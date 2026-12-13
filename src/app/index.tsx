@@ -1,9 +1,11 @@
-import { ScrollView, StyleSheet, Text, View, useColorScheme } from 'react-native';
+import { useRouter } from 'expo-router';
+import { Pressable, ScrollView, StyleSheet, Text, View, useColorScheme } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { Colors } from '@/constants/theme';
 
 export default function HomeScreen() {
+  const router = useRouter();
   const scheme = useColorScheme();
   const c = scheme === 'dark' ? Colors.dark : Colors.light;
 
@@ -51,21 +53,21 @@ export default function HomeScreen() {
         </View>
 
         <View style={styles.actions}>
-          <View style={[styles.actionCard, { backgroundColor: c.backgroundElement, borderColor: c.border }]}>
+          <Pressable accessibilityRole="button" accessibilityLabel="Create quotation" onPress={() => router.navigate({ pathname: "/documents", params: { tab: "quotations" } })} style={({ pressed }) => [styles.actionCard, { backgroundColor: c.backgroundElement, borderColor: c.border, opacity: pressed ? 0.75 : 1 }]}>
             <Text style={[styles.actionSymbol, { color: c.accent }]}>＋</Text>
             <Text style={[styles.actionTitle, { color: c.text }]}>Quotation</Text>
             <Text style={[styles.actionDescription, { color: c.textSecondary }]}>
               Share an estimate with your client.
             </Text>
-          </View>
+          </Pressable>
 
-          <View style={[styles.actionCard, { backgroundColor: c.backgroundElement, borderColor: c.border }]}>
+          <Pressable accessibilityRole="button" accessibilityLabel="Create invoice" onPress={() => router.navigate({ pathname: "/documents", params: { tab: "invoices" } })} style={({ pressed }) => [styles.actionCard, { backgroundColor: c.backgroundElement, borderColor: c.border, opacity: pressed ? 0.75 : 1 }]}>
             <Text style={[styles.actionSymbol, { color: c.accent }]}>＋</Text>
             <Text style={[styles.actionTitle, { color: c.text }]}>Invoice</Text>
             <Text style={[styles.actionDescription, { color: c.textSecondary }]}>
               Create a record of work billed.
             </Text>
-          </View>
+          </Pressable>
         </View>
 
         <View style={styles.sectionHeader}>
