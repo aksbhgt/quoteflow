@@ -12,12 +12,12 @@
  */
 
 import {
-    calcInvoiceItem,
-    calcInvoiceTotals,
-    calcItemTax,
-    calcItemTaxableValue,
-    calcLiveInvoiceSummary,
-    determineIsInterState,
+  calcInvoiceItem,
+  calcInvoiceTotals,
+  calcItemTax,
+  calcItemTaxableValue,
+  calcLiveInvoiceSummary,
+  determineIsInterState,
 } from '../gst-calculations';
 import type { InvoiceItemFormData } from '../types';
 
@@ -168,22 +168,14 @@ describe('calcItemTax — taxable supply', () => {
     expect(result.sgst).toBe(0.09);
   });
 
-  test('cgst+sgst always equals taxAmount (no penny lost)', () => {
-    // When taxAmount is odd paise (e.g. ₹1.00 × 3% = ₹0.03),
-    // round2(0.03/2) = round2(0.015) = 0.02 for each half which sums to 0.04.
-    // This one-paisa split is an intentional, documented limitation of
-    // independent per-half rounding. The maximum permitted divergence is 0.01.
-    const rates = [5, 12, 18, 28];
-    const taxableValues = [100, 101, 999.99, 1234.56];
-    for (const tv of taxableValues) {
-      for (const rate of rates) {
-        const result = calcItemTax(tv, rate, 'taxable', false);
-        // Tolerance: at most 1 paisa difference due to independent half-rounding.
-        // Use toBeCloseTo with 1 decimal place (tolerance 0.05) to absorb
-        // the floating-point arithmetic residue in the comparison itself.
-        const diff = Math.abs(result.cgst + result.sgst - result.taxAmount);
-        expect(diff).toBeLessThan(0.02);
-      }
+  test('CGST + SGST exactly equals taxAmount, including odd paise', () => {
+    const taxAmounts = [0.01, 0.03, 0.05, 0.07, 0.09, 18, 180];
+
+    for (const taxAmount of taxAmounts) {
+      const result = calcItemTax(taxAmount, 100, 'taxable', false);
+
+      expect(result.cgst + result.sgst).toBe(result.taxAmount);
+      expect(result.igst).toBe(0);
     }
   });
 });

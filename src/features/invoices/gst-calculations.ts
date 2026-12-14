@@ -104,10 +104,10 @@ export function calcItemTax(
     // IGST = full tax amount; CGST and SGST are zero.
     return { taxAmount, cgst: 0, sgst: 0, igst: taxAmount };
   } else {
-    // CGST = SGST = half of taxAmount each.
-    // round2 each half independently to avoid 0.005 split rounding issues.
-    const half = round2(taxAmount / 2);
-    return { taxAmount, cgst: half, sgst: half, igst: 0 };
+      // Split GST without allowing CGST + SGST to exceed total GST.
+    const cgst = round2(taxAmount / 2);
+    const sgst = round2(taxAmount - cgst);
+    return { taxAmount, cgst, sgst, igst: 0 };
   }
 }
 

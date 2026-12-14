@@ -19,6 +19,8 @@ import {
   InvoiceCancelledError,
   InvoiceImmutableError,
   InvoiceNotFoundError,
+  InvoiceSequenceCorruptionError,
+  InvoiceSequenceExhaustedError,
   InvoiceValidationError,
   cancelInvoice,
   convertQuotationToInvoice,
@@ -381,6 +383,71 @@ describe('finalizeInvoice', () => {
     expect(values.length).toBeGreaterThan(0);
     expect(values[0]).toBe(1);
   });
+
+  test('serializes simultaneous finalizations and preserves both invoices', async () => {
+    const first = await createInvoice(makeFormData(), SUPPLIER, CLIENT, 'regular');
+    const second = await createInvoice(makeFormData(), SUPPLIER, CLIENT, 'regular');
+
+    const [finalizedFirst, finalizedSecond] = await Promise.all([
+      finalizeInvoice(first.id),
+      finalizeInvoice(second.id),
+    ]);
+
+    expect(finalizedFirst.invoiceNumber).toMatch(/-0001$/);
+    expect(finalizedSecond.invoiceNumber).toMatch(/-0002$/);
+
+    const [storedFirst, storedSecond] = await Promise.all([
+      getInvoiceById(first.id),
+      getInvoiceById(second.id),
+    ]);
+    expect(storedFirst).toMatchObject({
+      status: 'finalized',
+      invoiceNumber: finalizedFirst.invoiceNumber,
+    });
+    expect(storedSecond).toMatchObject({
+      status: 'finalized',
+      invoiceNumber: finalizedSecond.invoiceNumber,
+    });
+  });
+
+  test('failed invoice persistence retires its number without blocking later finalizations', async () => {
+    const inv = await createInvoice(makeFormData(), SUPPLIER, CLIENT, 'regular');
+    const originalSetItem = AsyncStorage.setItem;
+    Object.defineProperty(AsyncStorage, 'setItem', {
+      configurable: true,
+      value: async (key: string, value: string) => {
+        if (key === '@quoteflow/invoices') {
+          throw new Error('Invoice persistence failed.');
+        }
+        return originalSetItem(key, value);
+      },
+    });
+
+    try {
+      await expect(finalizeInvoice(inv.id)).rejects.toThrow(
+        'Invoice persistence failed.'
+      );
+    } finally {
+      Object.defineProperty(AsyncStorage, 'setItem', {
+        configurable: true,
+        value: originalSetItem,
+      });
+    }
+
+    const draftAfterFailure = await getInvoiceById(inv.id);
+    expect(draftAfterFailure).toMatchObject({
+      status: 'draft',
+      invoiceNumber: null,
+      financialYear: null,
+    });
+
+    const subsequent = await createInvoice(makeFormData(), SUPPLIER, CLIENT, 'regular');
+    const finalizedSubsequent = await finalizeInvoice(subsequent.id);
+    expect(finalizedSubsequent.invoiceNumber).toMatch(/-0002$/);
+
+    const retry = await finalizeInvoice(inv.id);
+    expect(retry.invoiceNumber).toMatch(/-0003$/);
+  });
 });
 
 // ─── Cancelled numbers never reused ──────────────────────────────────────────
@@ -440,31 +507,53 @@ describe('cancelInvoice', () => {
 // ─── Sequence corruption guard ────────────────────────────────────────────────
 
 describe('sequence corruption guard', () => {
-  test('corrupted JSON in sequence key → resets to 1', async () => {
-    await AsyncStorage.setItem('@quoteflow/invoice_sequence', 'NOT_VALID_JSON{{{');
+  test.each([
+    ['malformed JSON', 'NOT_VALID_JSON{{{'],
+    ['null root', 'null'],
+    ['array root', '[]'],
+    ['string root', '"sequence"'],
+    ['negative counter', '{"2024-25":-5}'],
+    ['non-finite counter', '{"2024-25":1e999}'],
+    ['non-integer counter', '{"2024-25":1.5}'],
+    ['unsafe integer counter', '{"2024-25":9007199254740992}'],
+  ])('%s rejects finalization and leaves storage unchanged', async (_label, raw) => {
+    await AsyncStorage.setItem('@quoteflow/invoice_sequence', raw);
     const inv = await createInvoice(makeFormData(), SUPPLIER, CLIENT, 'regular');
-    const finalized = await finalizeInvoice(inv.id);
-    // Should succeed and start from 1
-    const seq = parseInt(finalized.invoiceNumber!.split('-').pop()!, 10);
-    expect(seq).toBe(1);
+
+    await expect(finalizeInvoice(inv.id)).rejects.toBeInstanceOf(
+      InvoiceSequenceCorruptionError
+    );
+    expect(await AsyncStorage.getItem('@quoteflow/invoice_sequence')).toBe(raw);
+    expect(await getInvoiceById(inv.id)).toMatchObject({
+      status: 'draft',
+      invoiceNumber: null,
+      financialYear: null,
+    });
   });
 
-  test('sequence value is a negative number → treated as 0, next = 1', async () => {
+  test('counter at Number.MAX_SAFE_INTEGER cannot overflow', async () => {
     const fy = financialYearForDate(new Date());
-    await AsyncStorage.setItem('@quoteflow/invoice_sequence', JSON.stringify({ [fy]: -5 }));
+    const raw = JSON.stringify({ [fy]: Number.MAX_SAFE_INTEGER });
+    await AsyncStorage.setItem('@quoteflow/invoice_sequence', raw);
     const inv = await createInvoice(makeFormData(), SUPPLIER, CLIENT, 'regular');
-    const finalized = await finalizeInvoice(inv.id);
-    const seq = parseInt(finalized.invoiceNumber!.split('-').pop()!, 10);
-    expect(seq).toBe(1);
+
+    await expect(finalizeInvoice(inv.id)).rejects.toBeInstanceOf(
+      InvoiceSequenceExhaustedError
+    );
+    expect(await AsyncStorage.getItem('@quoteflow/invoice_sequence')).toBe(raw);
+    expect(await getInvoiceById(inv.id)).toMatchObject({
+      status: 'draft',
+      invoiceNumber: null,
+      financialYear: null,
+    });
   });
 
-  test('sequence value is NaN string → treated as 0, next = 1', async () => {
-    const fy = financialYearForDate(new Date());
-    await AsyncStorage.setItem('@quoteflow/invoice_sequence', JSON.stringify({ [fy]: NaN }));
+  test('a missing sequence key initializes normally', async () => {
     const inv = await createInvoice(makeFormData(), SUPPLIER, CLIENT, 'regular');
+
     const finalized = await finalizeInvoice(inv.id);
-    const seq = parseInt(finalized.invoiceNumber!.split('-').pop()!, 10);
-    expect(seq).toBe(1);
+
+    expect(finalized.invoiceNumber).toMatch(/-0001$/);
   });
 });
 

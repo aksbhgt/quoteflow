@@ -34,10 +34,9 @@
  * ═══════════════════════════════════════════════════════════════
  * SEQUENCE CORRUPTION GUARD
  * ═══════════════════════════════════════════════════════════════
- * If the stored sequence JSON is malformed or the value for a year is
- * non-numeric, it is treated as 0 and a new sequence starts from 1.
- * This prevents NaN propagation into invoice numbers. The corrupted
- * key is overwritten on the next finalization.
+ * If the stored sequence JSON or any counter is invalid, finalization is
+ * rejected and the corrupted key is left unchanged. Only a missing key
+ * initializes a new sequence.
  */
 
 import AsyncStorage from '@react-native-async-storage/async-storage';
@@ -94,6 +93,20 @@ export class InvoiceCancelledError extends Error {
   }
 }
 
+export class InvoiceSequenceCorruptionError extends Error {
+  constructor() {
+    super('Invoice sequence storage is corrupted.');
+    this.name = 'InvoiceSequenceCorruptionError';
+  }
+}
+
+export class InvoiceSequenceExhaustedError extends Error {
+  constructor() {
+    super('Invoice sequence has reached the maximum safe integer.');
+    this.name = 'InvoiceSequenceExhaustedError';
+  }
+}
+
 // ─── Financial year helpers ───────────────────────────────────────────────────
 
 /**
@@ -133,38 +146,47 @@ async function writeInvoices(invoices: Invoice[]): Promise<void> {
 }
 
 /**
- * Atomically read the sequence map, increment for the given financial year,
- * write back, and return the new sequence number.
+ * Read the sequence map, increment for the given financial year, write it
+ * back, and return the new sequence number. These AsyncStorage operations
+ * are separate and do not form an atomic transaction.
  *
  * The map is stored as a JSON object: Record<string, number>.
- * If the stored value is corrupt, the year's counter is reset to 0.
+ * Corrupt sequence data is rejected without modifying the stored value.
  */
 async function nextInvoiceSequence(financialYear: string): Promise<number> {
   const raw = await AsyncStorage.getItem(INVOICE_SEQ_KEY);
-  let seqMap: Record<string, number> = {};
+  let seqMap: Record<string, number>;
 
-  if (raw) {
+  if (raw === null) {
+    seqMap = {};
+  } else {
+    let parsed: unknown;
     try {
-      const parsed: unknown = JSON.parse(raw);
-      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-        seqMap = parsed as Record<string, number>;
-      }
-      // Sanitise: ensure all values are valid non-negative integers.
-      for (const key of Object.keys(seqMap)) {
-        const val = seqMap[key];
-        if (typeof val !== 'number' || !Number.isFinite(val) || val < 0) {
-          seqMap[key] = 0;
-        } else {
-          seqMap[key] = Math.floor(val);
-        }
-      }
+      parsed = JSON.parse(raw);
     } catch {
-      // Corrupted JSON — start fresh.
-      seqMap = {};
+      throw new InvoiceSequenceCorruptionError();
+    }
+
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      throw new InvoiceSequenceCorruptionError();
+    }
+
+    seqMap = parsed as Record<string, number>;
+    for (const value of Object.values(seqMap)) {
+      if (
+        typeof value !== 'number' ||
+        !Number.isSafeInteger(value) ||
+        value < 0
+      ) {
+        throw new InvoiceSequenceCorruptionError();
+      }
     }
   }
 
   const current = seqMap[financialYear] ?? 0;
+  if (current === Number.MAX_SAFE_INTEGER) {
+    throw new InvoiceSequenceExhaustedError();
+  }
   const next = current + 1;
   seqMap[financialYear] = next;
 
@@ -346,17 +368,18 @@ export async function deleteInvoice(id: string): Promise<void> {
 /**
  * Finalize an invoice: allocate a statutory invoice number and make it immutable.
  *
- * The sequence number is incremented ONLY after all pre-checks pass and
- * immediately before writing, so an increment is never lost to a failed
- * pre-check. If the write fails after incrementing (e.g. storage error),
- * that sequence number is permanently retired — this is intentional to
- * prevent reuse.
+ * The sequence number is stored after all pre-checks and before the invoice
+ * write. These AsyncStorage operations are not atomic: if invoice persistence
+ * fails after allocation, the draft remains and the allocated number is
+ * permanently retired to prevent reuse.
  *
  * Throws:
  *   InvoiceNotFoundError  — if the ID doesn't exist
  *   InvoiceImmutableError — if status is not 'draft'
  */
-export async function finalizeInvoice(id: string): Promise<Invoice> {
+let finalizationQueue: Promise<void> = Promise.resolve();
+
+async function finalizeInvoiceInQueue(id: string): Promise<Invoice> {
   const invoices = await readInvoices();
   const existing = invoices.find((inv) => inv.id === id);
 
@@ -382,6 +405,15 @@ export async function finalizeInvoice(id: string): Promise<Invoice> {
 
   await writeInvoices(invoices.map((inv) => (inv.id === id ? finalized : inv)));
   return finalized;
+}
+
+export function finalizeInvoice(id: string): Promise<Invoice> {
+  const operation = finalizationQueue.then(() => finalizeInvoiceInQueue(id));
+  finalizationQueue = operation.then(
+    () => undefined,
+    () => undefined
+  );
+  return operation;
 }
 
 /**
