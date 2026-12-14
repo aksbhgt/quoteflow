@@ -53,6 +53,8 @@ import type {
 } from './types';
 import {
     isInvoiceFormValid,
+    validateDocumentTypeEligibility,
+    validateInvoiceContext,
     validateInvoiceForm,
 } from './validation';
 
@@ -249,7 +251,11 @@ export async function createInvoice(
   registrationStatus: GSTRegistrationStatus,
   sourceQuotationId: string | null = null
 ): Promise<Invoice> {
-  const errors = validateInvoiceForm(data, registrationStatus);
+  const errors = validateInvoiceForm(
+    data,
+    registrationStatus,
+    supplierSnapshot
+  );
   if (!isInvoiceFormValid(errors)) {
     throw new InvoiceValidationError(errors);
   }
@@ -306,7 +312,11 @@ export async function updateInvoice(
   clientSnapshot: ClientSnapshot | null,
   registrationStatus: GSTRegistrationStatus
 ): Promise<Invoice> {
-  const errors = validateInvoiceForm(data, registrationStatus);
+  const errors = validateInvoiceForm(
+    data,
+    registrationStatus,
+    supplierSnapshot
+  );
   if (!isInvoiceFormValid(errors)) {
     throw new InvoiceValidationError(errors);
   }
@@ -379,13 +389,39 @@ export async function deleteInvoice(id: string): Promise<void> {
  */
 let finalizationQueue: Promise<void> = Promise.resolve();
 
-async function finalizeInvoiceInQueue(id: string): Promise<Invoice> {
+async function finalizeInvoiceInQueue(
+  id: string,
+  registrationStatus: GSTRegistrationStatus
+): Promise<Invoice> {
   const invoices = await readInvoices();
   const existing = invoices.find((inv) => inv.id === id);
 
   if (!existing) throw new InvoiceNotFoundError(id);
   if (!isDraftMutable(existing.status)) {
     throw new InvoiceImmutableError(id, existing.status);
+  }
+
+  const validationErrors: ReturnType<typeof validateInvoiceForm> = {
+    ...validateInvoiceContext(
+      existing.supplierSnapshot,
+      existing.placeOfSupply,
+      registrationStatus
+    ),
+  };
+  const documentTypeError = validateDocumentTypeEligibility(
+    existing.documentType,
+    registrationStatus
+  );
+  if (documentTypeError) validationErrors.documentType = documentTypeError;
+  if (
+    registrationStatus === 'composition' &&
+    existing.items.some((item) => item.supplyTreatment === 'taxable')
+  ) {
+    validationErrors.itemList =
+      'Composition levy calculation is not supported for taxable items.';
+  }
+  if (Object.keys(validationErrors).length > 0) {
+    throw new InvoiceValidationError(validationErrors);
   }
 
   // Allocate the number. From this point, the sequence has incremented.
@@ -407,8 +443,13 @@ async function finalizeInvoiceInQueue(id: string): Promise<Invoice> {
   return finalized;
 }
 
-export function finalizeInvoice(id: string): Promise<Invoice> {
-  const operation = finalizationQueue.then(() => finalizeInvoiceInQueue(id));
+export function finalizeInvoice(
+  id: string,
+  registrationStatus: GSTRegistrationStatus
+): Promise<Invoice> {
+  const operation = finalizationQueue.then(() =>
+    finalizeInvoiceInQueue(id, registrationStatus)
+  );
   finalizationQueue = operation.then(
     () => undefined,
     () => undefined
@@ -479,7 +520,10 @@ export async function convertQuotationToInvoice(
   documentType: Invoice['documentType']
 ): Promise<Invoice> {
   // Build form data from quotation items with default GST values.
-  // The user is expected to review/edit these before finalizing.
+  // Unregistered profiles use non-GST line treatment; the user must review
+  // the treatment and rate before finalizing.
+  const supplyTreatment =
+    registrationStatus === 'unregistered' ? 'non_gst' : 'taxable';
   const formData: InvoiceFormData = {
     documentType,
     clientId: quotation.clientId ?? '',
@@ -490,9 +534,8 @@ export async function convertQuotationToInvoice(
       quantity: String(item.quantity),
       unitRate: String(item.unitRate),
       discountPercent: item.discountPercent > 0 ? String(item.discountPercent) : '',
-      supplyTreatment: 'taxable',
-      // Default to 18% — user must verify this is correct.
-      gstRatePercent: '18',
+      supplyTreatment,
+      gstRatePercent: supplyTreatment === 'taxable' ? '18' : '0',
     })),
     notes: quotation.notes ?? '',
     terms: '',

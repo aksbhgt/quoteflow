@@ -25,6 +25,7 @@ import type {
     InvoiceDocumentType,
     InvoiceFormData,
     InvoiceItemFormData,
+    SupplierSnapshot,
 } from './types';
 import { INDIA_STATE_CODES, PERMITTED_GST_RATES as RATES } from './types';
 
@@ -65,6 +66,7 @@ export type InvoiceFormErrors = {
   placeOfSupply?: string;
   items?: InvoiceItemErrors[];
   itemList?: string;
+  supplier?: string;
   notes?: string;
   terms?: string;
 };
@@ -137,6 +139,50 @@ export function validateStateCode(value: string): string | null {
     return `"${trimmed}" is not a recognised Indian state/UT code.`;
   }
   return null;
+}
+
+export function validateInvoiceContext(
+  supplierSnapshot: SupplierSnapshot,
+  placeOfSupply: string,
+  registrationStatus?: GSTRegistrationStatus
+): Pick<InvoiceFormErrors, 'supplier' | 'placeOfSupply'> {
+  const errors: Pick<InvoiceFormErrors, 'supplier' | 'placeOfSupply'> = {};
+  const supplierName = supplierSnapshot.name.trim();
+  const businessName = supplierSnapshot.businessName?.trim() ?? '';
+  const address = supplierSnapshot.address?.trim() ?? '';
+  const gstin = supplierSnapshot.gstin?.trim().toUpperCase() ?? '';
+  const supplierStateCode = supplierSnapshot.stateCode?.trim() ?? '';
+
+  if (!supplierName || !businessName || !address) {
+    errors.supplier =
+      'Complete the owner name, business name, and address in your business profile.';
+  }
+
+  const gstinError = validateGSTIN(gstin);
+  if (gstinError) {
+    errors.supplier = 'The business profile GSTIN is invalid.';
+  } else if (
+    (registrationStatus === 'regular' ||
+      registrationStatus === 'composition') &&
+    !gstin
+  ) {
+    errors.supplier = 'A GSTIN is required for this registration status.';
+  }
+
+  if (validateStateCode(supplierStateCode)) {
+    errors.supplier = 'A valid supplier state code is required.';
+  } else {
+    const gstinStateCode = stateCodeFromGSTIN(gstin);
+    if (gstinStateCode && gstinStateCode !== supplierStateCode) {
+      errors.supplier = 'Supplier state code must match the GSTIN.';
+    }
+  }
+
+  if (validateStateCode(placeOfSupply)) {
+    errors.placeOfSupply = 'A valid place of supply is required.';
+  }
+
+  return errors;
 }
 
 // ─── GST rate validation ─────────────────────────────────────────────────────
@@ -213,7 +259,8 @@ export function validateDocumentTypeEligibility(
 export function validateInvoiceItem(
   data: InvoiceItemFormData,
   index: number,
-  documentType: InvoiceDocumentType
+  documentType: InvoiceDocumentType,
+  registrationStatus?: GSTRegistrationStatus
 ): InvoiceItemErrors {
   const errors: InvoiceItemErrors = {};
   const ordinal = `Item ${index + 1}`;
@@ -279,6 +326,20 @@ export function validateInvoiceItem(
       `${ordinal}: Non-GST supplies cannot appear on a Tax Invoice. ` +
       `Use a Bill of Supply or Non-GST Invoice.`;
   }
+  if (
+    registrationStatus === 'unregistered' &&
+    data.supplyTreatment === 'taxable'
+  ) {
+    errors.supplyTreatment =
+      `${ordinal}: GST-taxable items cannot be charged on a Non-GST Invoice.`;
+  }
+  if (
+    registrationStatus === 'composition' &&
+    data.supplyTreatment === 'taxable'
+  ) {
+    errors.supplyTreatment =
+      `${ordinal}: Composition levy calculation is not supported for taxable items.`;
+  }
 
   // GST rate — required and must be a permitted rate for taxable supplies;
   // must be 0 for non-taxable supplies.
@@ -308,7 +369,8 @@ export function validateInvoiceItem(
  */
 export function validateInvoiceForm(
   data: InvoiceFormData,
-  registrationStatus: GSTRegistrationStatus
+  registrationStatus: GSTRegistrationStatus,
+  supplierSnapshot?: SupplierSnapshot
 ): InvoiceFormErrors {
   const errors: InvoiceFormErrors = {};
 
@@ -323,12 +385,21 @@ export function validateInvoiceForm(
   const posErr = validateStateCode(data.placeOfSupply);
   if (posErr) errors.placeOfSupply = posErr;
 
+  if (supplierSnapshot) {
+    const contextErrors = validateInvoiceContext(
+      supplierSnapshot,
+      data.placeOfSupply,
+      registrationStatus
+    );
+    Object.assign(errors, contextErrors);
+  }
+
   // Items
   if (data.items.length === 0) {
     errors.itemList = 'Add at least one line item.';
   } else {
     const itemErrors = data.items.map((item, i) =>
-      validateInvoiceItem(item, i, data.documentType)
+      validateInvoiceItem(item, i, data.documentType, registrationStatus)
     );
     const hasItemErrors = itemErrors.some((e) => Object.keys(e).length > 0);
     if (hasItemErrors) {
@@ -354,7 +425,7 @@ export function validateInvoiceForm(
  */
 export function isInvoiceFormValid(errors: InvoiceFormErrors): boolean {
   if (errors.documentType || errors.clientId || errors.placeOfSupply) return false;
-  if (errors.itemList || errors.notes || errors.terms) return false;
+  if (errors.itemList || errors.supplier || errors.notes || errors.terms) return false;
   if (errors.items) {
     return errors.items.every((e) => Object.keys(e).length === 0);
   }
@@ -368,6 +439,7 @@ export function isInvoiceFormValid(errors: InvoiceFormErrors): boolean {
 export function firstInvoiceFormError(errors: InvoiceFormErrors): string | null {
   if (errors.documentType) return errors.documentType;
   if (errors.placeOfSupply) return errors.placeOfSupply;
+  if (errors.supplier) return errors.supplier;
   if (errors.itemList) return errors.itemList;
   if (errors.items) {
     for (const itemErr of errors.items) {

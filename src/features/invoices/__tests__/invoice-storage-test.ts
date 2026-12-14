@@ -33,8 +33,13 @@ import {
   getSequenceMap,
   updateInvoice,
 } from '../invoice-storage';
-import type { InvoiceFormData, SupplierSnapshot } from '../types';
+import type {
+  GSTRegistrationStatus,
+  InvoiceFormData,
+  SupplierSnapshot,
+} from '../types';
 import type { ClientSnapshot, Quotation } from '../../quotations/types';
+import type { InvoiceFormErrors } from '../validation';
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
@@ -105,6 +110,33 @@ function makeQuotation(overrides: Partial<Quotation> = {}): Quotation {
   };
 }
 
+async function mutateStoredInvoice(
+  id: string,
+  mutate: (invoice: Record<string, unknown>) => void
+): Promise<void> {
+  const raw = await AsyncStorage.getItem('@quoteflow/invoices');
+  const invoices = JSON.parse(raw ?? '[]') as Record<string, unknown>[];
+  const invoice = invoices.find((candidate) => candidate.id === id);
+  if (!invoice) throw new Error('Test invoice not found in storage.');
+  mutate(invoice);
+  await AsyncStorage.setItem('@quoteflow/invoices', JSON.stringify(invoices));
+}
+
+async function expectFinalizationValidationFailure(
+  id: string,
+  registrationStatus: GSTRegistrationStatus,
+  fieldErrors: Partial<InvoiceFormErrors>
+): Promise<void> {
+  const before = await getInvoiceById(id);
+
+  await expect(finalizeInvoice(id, registrationStatus)).rejects.toMatchObject({
+    name: 'InvoiceValidationError',
+    fieldErrors,
+  });
+  expect(await getSequenceMap()).toEqual({});
+  await expect(getInvoiceById(id)).resolves.toEqual(before);
+}
+
 beforeEach(async () => {
   await AsyncStorage.clear();
 });
@@ -160,10 +192,51 @@ describe('createInvoice', () => {
     expect(inv.isInterState).toBe(true);
   });
 
-  test('supplier stateCode null → isInterState = true (conservative)', async () => {
+  test('rejects a missing supplier state code', async () => {
     const noStateSup = { ...SUPPLIER, stateCode: null };
-    const inv = await createInvoice(makeFormData(), noStateSup, CLIENT, 'regular');
-    expect(inv.isInterState).toBe(true);
+    await expect(
+      createInvoice(makeFormData(), noStateSup, CLIENT, 'regular')
+    ).rejects.toBeInstanceOf(InvoiceValidationError);
+  });
+
+  test('registered profiles require a supplier GSTIN', async () => {
+    const noGstinSupplier = { ...SUPPLIER, gstin: null };
+    await expect(
+      createInvoice(makeFormData(), noGstinSupplier, CLIENT, 'regular')
+    ).rejects.toMatchObject({
+      name: 'InvoiceValidationError',
+      fieldErrors: { supplier: 'A GSTIN is required for this registration status.' },
+    });
+  });
+
+  test('rejects an invalid supplier state code', async () => {
+    const invalidStateSupplier = { ...SUPPLIER, stateCode: '99' };
+    await expect(
+      createInvoice(makeFormData(), invalidStateSupplier, CLIENT, 'regular')
+    ).rejects.toBeInstanceOf(InvoiceValidationError);
+  });
+
+  test('rejects supplier state code that disagrees with GSTIN', async () => {
+    const mismatchSupplier = { ...SUPPLIER, stateCode: '29' };
+    await expect(
+      createInvoice(makeFormData(), mismatchSupplier, CLIENT, 'regular')
+    ).rejects.toMatchObject({
+      name: 'InvoiceValidationError',
+      fieldErrors: { supplier: 'Supplier state code must match the GSTIN.' },
+    });
+  });
+
+  test('rejects missing and invalid place of supply', async () => {
+    for (const placeOfSupply of ['', '99']) {
+      await expect(
+        createInvoice(
+          makeFormData({ placeOfSupply }),
+          SUPPLIER,
+          CLIENT,
+          'regular'
+        )
+      ).rejects.toBeInstanceOf(InvoiceValidationError);
+    }
   });
 
   test('clientSnapshot stored on invoice', async () => {
@@ -189,6 +262,18 @@ describe('createInvoice', () => {
     expect(inv.taxSummary.totalSgst).toBe(900);
     expect(inv.taxSummary.totalIgst).toBe(0);
     expect(inv.taxSummary.grandTotal).toBe(11800);
+  });
+
+  test('inter-state tax uses IGST instead of CGST and SGST', async () => {
+    const inv = await createInvoice(
+      makeFormData({ placeOfSupply: '29' }),
+      SUPPLIER,
+      CLIENT,
+      'regular'
+    );
+    expect(inv.taxSummary.totalIgst).toBe(1800);
+    expect(inv.taxSummary.totalCgst).toBe(0);
+    expect(inv.taxSummary.totalSgst).toBe(0);
   });
 
   test('throws InvoiceValidationError for invalid form data', async () => {
@@ -273,7 +358,7 @@ describe('updateInvoice', () => {
 
   test('throws InvoiceImmutableError for finalized invoice', async () => {
     const inv = await createInvoice(makeFormData(), SUPPLIER, CLIENT, 'regular');
-    await finalizeInvoice(inv.id);
+    await finalizeInvoice(inv.id, 'regular');
     await expect(
       updateInvoice(inv.id, makeFormData(), SUPPLIER, CLIENT, 'regular')
     ).rejects.toBeInstanceOf(InvoiceImmutableError);
@@ -281,7 +366,7 @@ describe('updateInvoice', () => {
 
   test('throws InvoiceImmutableError for cancelled invoice', async () => {
     const inv = await createInvoice(makeFormData(), SUPPLIER, CLIENT, 'regular');
-    await finalizeInvoice(inv.id);
+    await finalizeInvoice(inv.id, 'regular');
     await cancelInvoice(inv.id);
     await expect(
       updateInvoice(inv.id, makeFormData(), SUPPLIER, CLIENT, 'regular')
@@ -304,13 +389,13 @@ describe('deleteInvoice', () => {
 
   test('throws InvoiceImmutableError for finalized invoice', async () => {
     const inv = await createInvoice(makeFormData(), SUPPLIER, CLIENT, 'regular');
-    await finalizeInvoice(inv.id);
+    await finalizeInvoice(inv.id, 'regular');
     await expect(deleteInvoice(inv.id)).rejects.toBeInstanceOf(InvoiceImmutableError);
   });
 
   test('throws InvoiceImmutableError for cancelled invoice', async () => {
     const inv = await createInvoice(makeFormData(), SUPPLIER, CLIENT, 'regular');
-    await finalizeInvoice(inv.id);
+    await finalizeInvoice(inv.id, 'regular');
     await cancelInvoice(inv.id);
     await expect(deleteInvoice(inv.id)).rejects.toBeInstanceOf(InvoiceImmutableError);
   });
@@ -321,34 +406,93 @@ describe('deleteInvoice', () => {
 describe('finalizeInvoice', () => {
   test('allocates an invoice number', async () => {
     const inv = await createInvoice(makeFormData(), SUPPLIER, CLIENT, 'regular');
-    const finalized = await finalizeInvoice(inv.id);
+    const finalized = await finalizeInvoice(inv.id, 'regular');
     expect(finalized.invoiceNumber).toBeTruthy();
     expect(finalized.status).toBe('finalized');
   });
 
   test('invoice number format is INV-YYYY-YY-NNNN', async () => {
     const inv = await createInvoice(makeFormData(), SUPPLIER, CLIENT, 'regular');
-    const finalized = await finalizeInvoice(inv.id);
+    const finalized = await finalizeInvoice(inv.id, 'regular');
     expect(finalized.invoiceNumber).toMatch(/^INV-\d{4}-\d{2}-\d{4}$/);
   });
 
   test('financialYear is set on finalization', async () => {
     const inv = await createInvoice(makeFormData(), SUPPLIER, CLIENT, 'regular');
-    const finalized = await finalizeInvoice(inv.id);
+    const finalized = await finalizeInvoice(inv.id, 'regular');
     expect(finalized.financialYear).toMatch(/^\d{4}-\d{2}$/);
   });
 
   test('finalizedAt timestamp is set', async () => {
     const inv = await createInvoice(makeFormData(), SUPPLIER, CLIENT, 'regular');
-    const finalized = await finalizeInvoice(inv.id);
+    const finalized = await finalizeInvoice(inv.id, 'regular');
     expect(finalized.finalizedAt).toBeTruthy();
+  });
+
+  test('regular registration rejects an ineligible document type without changing the draft', async () => {
+    const inv = await createInvoice(makeFormData(), SUPPLIER, CLIENT, 'regular');
+    await mutateStoredInvoice(inv.id, (invoice) => {
+      invoice.documentType = 'non_gst_invoice';
+    });
+
+    await expectFinalizationValidationFailure(inv.id, 'regular', {
+      documentType: expect.any(String),
+    });
+  });
+
+  test('unregistered status rejects a tax invoice without changing the draft', async () => {
+    const inv = await createInvoice(makeFormData(), SUPPLIER, CLIENT, 'regular');
+
+    await expectFinalizationValidationFailure(inv.id, 'unregistered', {
+      documentType: expect.any(String),
+    });
+  });
+
+  test('composition status rejects taxable items without changing the draft', async () => {
+    const inv = await createInvoice(
+      makeFormData({ documentType: 'bill_of_supply' }),
+      SUPPLIER,
+      CLIENT,
+      'regular'
+    );
+
+    await expectFinalizationValidationFailure(inv.id, 'composition', {
+      itemList: 'Composition levy calculation is not supported for taxable items.',
+    });
+  });
+
+  test.each([
+    ['missing place of supply', (invoice: Record<string, unknown>) => {
+      invoice.placeOfSupply = '';
+    }],
+    ['invalid supplier state', (invoice: Record<string, unknown>) => {
+      const supplier = invoice.supplierSnapshot as Record<string, unknown>;
+      supplier.stateCode = null;
+    }],
+  ])('rejects finalization with %s without allocating a number', async (_label, corrupt) => {
+    const inv = await createInvoice(makeFormData(), SUPPLIER, CLIENT, 'regular');
+    const raw = await AsyncStorage.getItem('@quoteflow/invoices');
+    const invoices = JSON.parse(raw ?? '[]') as Record<string, unknown>[];
+    const storedInvoice = invoices.find((invoice) => invoice.id === inv.id);
+    if (!storedInvoice) throw new Error('Test invoice not found in storage.');
+    corrupt(storedInvoice);
+    await AsyncStorage.setItem('@quoteflow/invoices', JSON.stringify(invoices));
+
+    await expect(finalizeInvoice(inv.id, 'regular')).rejects.toBeInstanceOf(
+      InvoiceValidationError
+    );
+    expect(await getSequenceMap()).toEqual({});
+    expect(await getInvoiceById(inv.id)).toMatchObject({
+      status: 'draft',
+      invoiceNumber: null,
+    });
   });
 
   test('sequence increments for each finalization', async () => {
     const a = await createInvoice(makeFormData(), SUPPLIER, CLIENT, 'regular');
     const b = await createInvoice(makeFormData(), SUPPLIER, CLIENT, 'regular');
-    const fa = await finalizeInvoice(a.id);
-    const fb = await finalizeInvoice(b.id);
+    const fa = await finalizeInvoice(a.id, 'regular');
+    const fb = await finalizeInvoice(b.id, 'regular');
     // Both have different numbers
     expect(fa.invoiceNumber).not.toBe(fb.invoiceNumber);
     // fb sequence is higher than fa
@@ -358,18 +502,18 @@ describe('finalizeInvoice', () => {
   });
 
   test('throws InvoiceNotFoundError for unknown id', async () => {
-    await expect(finalizeInvoice('nonexistent')).rejects.toBeInstanceOf(InvoiceNotFoundError);
+    await expect(finalizeInvoice('nonexistent', 'regular')).rejects.toBeInstanceOf(InvoiceNotFoundError);
   });
 
   test('throws InvoiceImmutableError if already finalized', async () => {
     const inv = await createInvoice(makeFormData(), SUPPLIER, CLIENT, 'regular');
-    await finalizeInvoice(inv.id);
-    await expect(finalizeInvoice(inv.id)).rejects.toBeInstanceOf(InvoiceImmutableError);
+    await finalizeInvoice(inv.id, 'regular');
+    await expect(finalizeInvoice(inv.id, 'regular')).rejects.toBeInstanceOf(InvoiceImmutableError);
   });
 
   test('finalized invoice is immutable: update rejected', async () => {
     const inv = await createInvoice(makeFormData(), SUPPLIER, CLIENT, 'regular');
-    await finalizeInvoice(inv.id);
+    await finalizeInvoice(inv.id, 'regular');
     await expect(
       updateInvoice(inv.id, makeFormData(), SUPPLIER, CLIENT, 'regular')
     ).rejects.toBeInstanceOf(InvoiceImmutableError);
@@ -377,7 +521,7 @@ describe('finalizeInvoice', () => {
 
   test('sequence persists in storage', async () => {
     const inv = await createInvoice(makeFormData(), SUPPLIER, CLIENT, 'regular');
-    await finalizeInvoice(inv.id);
+    await finalizeInvoice(inv.id, 'regular');
     const seqMap = await getSequenceMap();
     const values = Object.values(seqMap);
     expect(values.length).toBeGreaterThan(0);
@@ -389,8 +533,8 @@ describe('finalizeInvoice', () => {
     const second = await createInvoice(makeFormData(), SUPPLIER, CLIENT, 'regular');
 
     const [finalizedFirst, finalizedSecond] = await Promise.all([
-      finalizeInvoice(first.id),
-      finalizeInvoice(second.id),
+      finalizeInvoice(first.id, 'regular'),
+      finalizeInvoice(second.id, 'regular'),
     ]);
 
     expect(finalizedFirst.invoiceNumber).toMatch(/-0001$/);
@@ -424,7 +568,7 @@ describe('finalizeInvoice', () => {
     });
 
     try {
-      await expect(finalizeInvoice(inv.id)).rejects.toThrow(
+      await expect(finalizeInvoice(inv.id, 'regular')).rejects.toThrow(
         'Invoice persistence failed.'
       );
     } finally {
@@ -442,10 +586,10 @@ describe('finalizeInvoice', () => {
     });
 
     const subsequent = await createInvoice(makeFormData(), SUPPLIER, CLIENT, 'regular');
-    const finalizedSubsequent = await finalizeInvoice(subsequent.id);
+    const finalizedSubsequent = await finalizeInvoice(subsequent.id, 'regular');
     expect(finalizedSubsequent.invoiceNumber).toMatch(/-0002$/);
 
-    const retry = await finalizeInvoice(inv.id);
+    const retry = await finalizeInvoice(inv.id, 'regular');
     expect(retry.invoiceNumber).toMatch(/-0003$/);
   });
 });
@@ -455,7 +599,7 @@ describe('finalizeInvoice', () => {
 describe('invoice number never reused', () => {
   test('cancelled invoice retains its number', async () => {
     const inv = await createInvoice(makeFormData(), SUPPLIER, CLIENT, 'regular');
-    const finalized = await finalizeInvoice(inv.id);
+    const finalized = await finalizeInvoice(inv.id, 'regular');
     const numberBefore = finalized.invoiceNumber;
     const cancelled = await cancelInvoice(inv.id);
     expect(cancelled.invoiceNumber).toBe(numberBefore);
@@ -463,11 +607,11 @@ describe('invoice number never reused', () => {
 
   test('next finalized invoice gets a higher sequence than cancelled one', async () => {
     const a = await createInvoice(makeFormData(), SUPPLIER, CLIENT, 'regular');
-    const fa = await finalizeInvoice(a.id);
+    const fa = await finalizeInvoice(a.id, 'regular');
     await cancelInvoice(a.id); // cancels number 1
 
     const b = await createInvoice(makeFormData(), SUPPLIER, CLIENT, 'regular');
-    const fb = await finalizeInvoice(b.id); // must get number 2, not reuse 1
+    const fb = await finalizeInvoice(b.id, 'regular'); // must get number 2, not reuse 1
 
     const seqA = parseInt(fa.invoiceNumber!.split('-').pop()!, 10);
     const seqB = parseInt(fb.invoiceNumber!.split('-').pop()!, 10);
@@ -481,7 +625,7 @@ describe('invoice number never reused', () => {
 describe('cancelInvoice', () => {
   test('cancels a finalized invoice', async () => {
     const inv = await createInvoice(makeFormData(), SUPPLIER, CLIENT, 'regular');
-    await finalizeInvoice(inv.id);
+    await finalizeInvoice(inv.id, 'regular');
     const cancelled = await cancelInvoice(inv.id);
     expect(cancelled.status).toBe('cancelled');
     expect(cancelled.cancelledAt).toBeTruthy();
@@ -493,7 +637,7 @@ describe('cancelInvoice', () => {
 
   test('throws InvoiceCancelledError if already cancelled', async () => {
     const inv = await createInvoice(makeFormData(), SUPPLIER, CLIENT, 'regular');
-    await finalizeInvoice(inv.id);
+    await finalizeInvoice(inv.id, 'regular');
     await cancelInvoice(inv.id);
     await expect(cancelInvoice(inv.id)).rejects.toBeInstanceOf(InvoiceCancelledError);
   });
@@ -520,7 +664,7 @@ describe('sequence corruption guard', () => {
     await AsyncStorage.setItem('@quoteflow/invoice_sequence', raw);
     const inv = await createInvoice(makeFormData(), SUPPLIER, CLIENT, 'regular');
 
-    await expect(finalizeInvoice(inv.id)).rejects.toBeInstanceOf(
+    await expect(finalizeInvoice(inv.id, 'regular')).rejects.toBeInstanceOf(
       InvoiceSequenceCorruptionError
     );
     expect(await AsyncStorage.getItem('@quoteflow/invoice_sequence')).toBe(raw);
@@ -537,7 +681,7 @@ describe('sequence corruption guard', () => {
     await AsyncStorage.setItem('@quoteflow/invoice_sequence', raw);
     const inv = await createInvoice(makeFormData(), SUPPLIER, CLIENT, 'regular');
 
-    await expect(finalizeInvoice(inv.id)).rejects.toBeInstanceOf(
+    await expect(finalizeInvoice(inv.id, 'regular')).rejects.toBeInstanceOf(
       InvoiceSequenceExhaustedError
     );
     expect(await AsyncStorage.getItem('@quoteflow/invoice_sequence')).toBe(raw);
@@ -551,7 +695,7 @@ describe('sequence corruption guard', () => {
   test('a missing sequence key initializes normally', async () => {
     const inv = await createInvoice(makeFormData(), SUPPLIER, CLIENT, 'regular');
 
-    const finalized = await finalizeInvoice(inv.id);
+    const finalized = await finalizeInvoice(inv.id, 'regular');
 
     expect(finalized.invoiceNumber).toMatch(/-0001$/);
   });
@@ -569,7 +713,7 @@ describe('financial year transitions', () => {
 
     // Create and finalize in current FY — the counter starts from 1 (or continues current FY)
     const inv = await createInvoice(makeFormData(), SUPPLIER, CLIENT, 'regular');
-    const finalized = await finalizeInvoice(inv.id);
+    const finalized = await finalizeInvoice(inv.id, 'regular');
 
     const seqMap = await getSequenceMap();
     // The 2024-25 sequence is preserved
@@ -644,7 +788,7 @@ describe('getSequenceMap', () => {
 
   test('returns correct map after finalization', async () => {
     const inv = await createInvoice(makeFormData(), SUPPLIER, CLIENT, 'regular');
-    await finalizeInvoice(inv.id);
+    await finalizeInvoice(inv.id, 'regular');
     const map = await getSequenceMap();
     const fy = financialYearForDate(new Date());
     expect(map[fy]).toBe(1);

@@ -31,6 +31,9 @@
  */
 
 import { round2 } from '../quotations/calculations';
+import {
+  INDIA_STATE_CODES,
+} from './types';
 import type {
   InvoiceItem,
   InvoiceItemFormData,
@@ -38,14 +41,14 @@ import type {
   SupplyTreatment,
 } from './types';
 
+const VALID_STATE_CODES = new Set(INDIA_STATE_CODES.map((state) => state.code));
+
 // ─── Inter-state determination ───────────────────────────────────────────────
 
 /**
  * Determine whether a supply is inter-state (IGST) or intra-state (CGST+SGST).
  *
- * Returns true (inter-state/IGST) when:
- *   - Either stateCode is null/empty (cannot determine → conservative: treat as inter)
- *   - supplierStateCode !== placeOfSupplyCode
+ * Requires both state codes to be recognized before classifying the supply.
  *
  * ⚠ CA review: This is a simplified rule. Special cases (exports, SEZ, deemed
  * exports, place-of-supply rules for services) are not modelled.
@@ -54,8 +57,17 @@ export function determineIsInterState(
   supplierStateCode: string | null | undefined,
   placeOfSupply: string | null | undefined
 ): boolean {
-  if (!supplierStateCode || !placeOfSupply) return true;
-  return supplierStateCode.trim() !== placeOfSupply.trim();
+  const supplierCode = supplierStateCode?.trim() ?? '';
+  const placeCode = placeOfSupply?.trim() ?? '';
+
+  if (!VALID_STATE_CODES.has(supplierCode)) {
+    throw new Error('A valid supplier state code is required.');
+  }
+  if (!VALID_STATE_CODES.has(placeCode)) {
+    throw new Error('A valid place-of-supply state code is required.');
+  }
+
+  return supplierCode !== placeCode;
 }
 
 // ─── Item-level calculations ─────────────────────────────────────────────────

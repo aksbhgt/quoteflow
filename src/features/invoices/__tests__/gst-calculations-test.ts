@@ -32,20 +32,31 @@ describe('determineIsInterState', () => {
     expect(determineIsInterState('27', '29')).toBe(true);
   });
 
-  test('null supplier code → inter-state (conservative)', () => {
-    expect(determineIsInterState(null, '27')).toBe(true);
+  test('missing supplier code is rejected', () => {
+    expect(() => determineIsInterState(null, '27')).toThrow(
+      'A valid supplier state code is required.'
+    );
   });
 
-  test('null place of supply → inter-state (conservative)', () => {
-    expect(determineIsInterState('27', null)).toBe(true);
+  test('missing place of supply is rejected', () => {
+    expect(() => determineIsInterState('27', null)).toThrow(
+      'A valid place-of-supply state code is required.'
+    );
   });
 
-  test('both null → inter-state', () => {
-    expect(determineIsInterState(null, null)).toBe(true);
+  test('invalid state codes are rejected', () => {
+    expect(() => determineIsInterState('99', '27')).toThrow(
+      'A valid supplier state code is required.'
+    );
+    expect(() => determineIsInterState('27', '99')).toThrow(
+      'A valid place-of-supply state code is required.'
+    );
   });
 
-  test('empty string codes → inter-state', () => {
-    expect(determineIsInterState('', '')).toBe(true);
+  test('empty state codes are rejected', () => {
+    expect(() => determineIsInterState('', '')).toThrow(
+      'A valid supplier state code is required.'
+    );
   });
 
   test('whitespace trimmed before comparison — same after trim', () => {

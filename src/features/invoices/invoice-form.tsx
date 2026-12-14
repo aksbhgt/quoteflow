@@ -40,6 +40,7 @@ import {
   MAX_NOTES_LENGTH,
   MAX_TERMS_LENGTH,
   permittedDocumentTypes,
+  validateInvoiceContext,
   validateInvoiceForm,
 } from './validation';
 
@@ -113,15 +114,21 @@ export default function InvoiceForm({
 
   // ── Derived values ──────────────────────────────────────────────────────
 
-  const isInterState = determineIsInterState(
-    supplierSnapshot.stateCode,
-    form.placeOfSupply
+  const contextErrors = validateInvoiceContext(
+    supplierSnapshot,
+    form.placeOfSupply,
+    registrationStatus
   );
+  const canClassifySupply =
+    !contextErrors.supplier && !contextErrors.placeOfSupply;
+  const isInterState = canClassifySupply
+    ? determineIsInterState(supplierSnapshot.stateCode, form.placeOfSupply)
+    : false;
 
   const permittedTypes = permittedDocumentTypes(registrationStatus);
 
   const liveSummary =
-    form.items.length > 0
+    form.items.length > 0 && canClassifySupply
       ? calcLiveInvoiceSummary(form.items, isInterState)
       : null;
 
@@ -175,7 +182,11 @@ export default function InvoiceForm({
   // ── Submit ──────────────────────────────────────────────────────────────
 
   function handleSubmit() {
-    const validationErrors = validateInvoiceForm(form, registrationStatus);
+    const validationErrors = validateInvoiceForm(
+      form,
+      registrationStatus,
+      supplierSnapshot
+    );
     setErrors(validationErrors);
     if (!isInvoiceFormValid(validationErrors)) return;
     onSubmit(form);
@@ -211,6 +222,28 @@ export default function InvoiceForm({
             <Text style={[styles.subheading, { color: theme.textSecondary }]}>
               Select document type, add line items, then review the tax breakdown.
             </Text>
+            {registrationStatus === 'composition' ? (
+              <Text style={[styles.hint, { color: theme.textSecondary }]}>
+                Composition levy is not calculated. Taxable items cannot be saved or finalized as composition invoices.
+              </Text>
+            ) : null}
+            {errors.supplier ? (
+              <Text style={[styles.error, { color: theme.accent }]}>
+                {errors.supplier}
+              </Text>
+            ) : null}
+            <Section title="Supplier from business profile" theme={theme}>
+              <Text style={[styles.fieldLabel, { color: theme.text }]}>
+                {supplierSnapshot.businessName || supplierSnapshot.name}
+              </Text>
+              <Text style={[styles.hint, { color: theme.textSecondary }]}>
+                {supplierSnapshot.name}
+                {supplierSnapshot.address ? ` · ${supplierSnapshot.address}` : ''}
+                {supplierSnapshot.gstin
+                  ? ` · GSTIN ${supplierSnapshot.gstin}`
+                  : ''}
+              </Text>
+            </Section>
 
             {/* ── Document type ──────────────────────────────────────── */}
             <Section title="Document type" theme={theme}>

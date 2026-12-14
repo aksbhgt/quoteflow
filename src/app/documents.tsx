@@ -1,4 +1,4 @@
-import { useLocalSearchParams, useRouter } from 'expo-router';
+import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 /**
  * DocumentsScreen
  *
@@ -31,19 +31,28 @@ import {
 } from 'react-native';
 
 import { Colors, Fonts, MaxContentWidth, Spacing } from '@/constants/theme';
+import { getBusinessProfile } from '@/features/business-profile/business-profile-storage';
+import type { BusinessProfile } from '@/features/business-profile/types';
 import { getClients } from '@/features/clients/client-storage';
 import type { Client } from '@/features/clients/types';
 import InvoiceForm from '@/features/invoices/invoice-form';
 import {
+    convertQuotationWithBusinessProfile,
+    createInvoiceWithBusinessProfile,
+    finalizeInvoiceWithBusinessProfile,
+    InvoiceBusinessProfileRequiredError,
+    supplierSnapshotFromBusinessProfile,
+    updateInvoiceWithBusinessProfile,
+} from '@/features/invoices/business-profile-workflows';
+import {
     cancelInvoice,
-    convertQuotationToInvoice,
-    createInvoice,
     deleteInvoice,
-    finalizeInvoice,
     getInvoices,
-    updateInvoice,
+    InvoiceValidationError,
 } from '@/features/invoices/invoice-storage';
-import type { Invoice, InvoiceFormData, SupplierSnapshot } from '@/features/invoices/types';
+import { firstInvoiceFormError } from '@/features/invoices/validation';
+import { INDIA_STATE_CODES } from '@/features/invoices/types';
+import type { Invoice, InvoiceFormData } from '@/features/invoices/types';
 import { formatINR } from '@/features/quotations/formatting';
 import QuotationForm from '@/features/quotations/quotation-form';
 import {
@@ -53,16 +62,6 @@ import {
     updateQuotation,
 } from '@/features/quotations/quotation-storage';
 import type { Quotation, QuotationFormData, QuotationItem } from '@/features/quotations/types';
-
-// ─── Supplier snapshot ─────────────────────────────────────────────────────
-// V1: hard-coded placeholder. Replace with a business-profile screen/store.
-const DEFAULT_SUPPLIER: SupplierSnapshot = {
-  name: 'Business Owner',
-  businessName: null,
-  gstin: null,
-  address: null,
-  stateCode: null,
-};
 
 // ─── Types ─────────────────────────────────────────────────────────────────
 
@@ -124,6 +123,9 @@ export default function DocumentsScreen() {
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
   const [saving, setSaving] = useState(false);
+  const [businessProfile, setBusinessProfile] = useState<BusinessProfile | null>(null);
+  const [profileLoading, setProfileLoading] = useState(true);
+  const [profileError, setProfileError] = useState('');
 
   // Quotation state
   const [quotations, setQuotations] = useState<Quotation[]>([]);
@@ -137,6 +139,10 @@ export default function DocumentsScreen() {
   const [invoiceMode, setInvoiceMode] = useState<InvoiceMode>('list');
   const [invoiceSearch, setInvoiceSearch] = useState('');
   const [convertPickerVisible, setConvertPickerVisible] = useState(false);
+  const [conversionQuotation, setConversionQuotation] = useState<Quotation | null>(null);
+  const [placeOfSupplyPickerVisible, setPlaceOfSupplyPickerVisible] = useState(false);
+  const profileAvailable =
+    businessProfile !== null && !profileLoading && !profileError;
 
   // ── Load ──────────────────────────────────────────────────────────────────
 
@@ -162,6 +168,29 @@ export default function DocumentsScreen() {
     // eslint-disable-next-line react-hooks/set-state-in-effect
     void loadAll();
   }, [loadAll]);
+
+  const loadBusinessProfile = useCallback(async () => {
+    setProfileLoading(true);
+    setProfileError('');
+    try {
+      setBusinessProfile(await getBusinessProfile());
+    } catch (error) {
+      setBusinessProfile(null);
+      setProfileError(
+        error instanceof Error
+          ? error.message
+          : 'Could not load the business profile.'
+      );
+    } finally {
+      setProfileLoading(false);
+    }
+  }, []);
+
+  useFocusEffect(
+    useCallback(() => {
+      void loadBusinessProfile();
+    }, [loadBusinessProfile])
+  );
 
   // ── Filtered lists ────────────────────────────────────────────────────────
 
@@ -264,36 +293,35 @@ export default function DocumentsScreen() {
   // ── Invoice handlers ──────────────────────────────────────────────────────
 
   async function handleCreateInvoice(data: InvoiceFormData) {
+    if (saving || profileLoading || !businessProfile) return;
     try {
       setSaving(true);
       const clientSnapshot = buildClientSnapshot(data.clientId, clients);
-      await createInvoice(data, DEFAULT_SUPPLIER, clientSnapshot, 'regular');
+      await createInvoiceWithBusinessProfile(data, clientSnapshot);
       await loadAll();
       setInvoiceMode('list');
-    } catch {
-      Alert.alert('Error', 'Could not save this invoice. Please try again.');
+    } catch (error) {
+      showInvoiceError('Could not save invoice', error);
     } finally {
       setSaving(false);
     }
   }
 
   async function handleUpdateInvoice(data: InvoiceFormData) {
-    if (!selectedInvoice) return;
+    if (!selectedInvoice || saving || profileLoading || !businessProfile) return;
     try {
       setSaving(true);
       const clientSnapshot = buildClientSnapshot(data.clientId, clients);
-      await updateInvoice(
+      await updateInvoiceWithBusinessProfile(
         selectedInvoice.id,
         data,
-        DEFAULT_SUPPLIER,
-        clientSnapshot,
-        'regular'
+        clientSnapshot
       );
       await loadAll();
       setSelectedInvoice(null);
       setInvoiceMode('list');
-    } catch {
-      Alert.alert('Error', 'Could not update this invoice. Please try again.');
+    } catch (error) {
+      showInvoiceError('Could not update invoice', error);
     } finally {
       setSaving(false);
     }
@@ -325,7 +353,7 @@ export default function DocumentsScreen() {
   }
 
   function handleFinalizeInvoice() {
-    if (!selectedInvoice) return;
+    if (!selectedInvoice || !profileAvailable || saving) return;
     Alert.alert(
       'Finalize invoice?',
       'A statutory invoice number will be allocated. This action cannot be undone — the invoice will become immutable.\n\n⚠ Local numbering only. Not safe for statutory GST filing in multi-device environments. CA review required.',
@@ -335,11 +363,20 @@ export default function DocumentsScreen() {
           text: 'Finalize',
           onPress: async () => {
             try {
-              const finalized = await finalizeInvoice(selectedInvoice.id);
+              const finalized = await finalizeInvoiceWithBusinessProfile(
+                selectedInvoice.id
+              );
               await loadAll();
               setSelectedInvoice(finalized);
-            } catch {
-              Alert.alert('Error', 'Could not finalize this invoice.');
+            } catch (error) {
+              Alert.alert(
+                'Could not finalize invoice',
+                error instanceof InvoiceValidationError
+                  ? firstInvoiceFormError(error.fieldErrors) ?? error.message
+                  : error instanceof Error
+                    ? error.message
+                    : 'Please try again.'
+              );
             }
           },
         },
@@ -371,19 +408,20 @@ export default function DocumentsScreen() {
     );
   }
 
-  async function handleConvertQuotation(quotation: Quotation) {
-    setConvertPickerVisible(false);
+  async function handleConvertQuotation(
+    quotation: Quotation,
+    placeOfSupply: string
+  ) {
+    if (saving || profileLoading || !businessProfile) return;
+    setPlaceOfSupplyPickerVisible(false);
+    setConversionQuotation(null);
     try {
       setSaving(true);
       const clientSnapshot = buildClientSnapshot(quotation.clientId ?? '', clients);
-      // Default to Maharashtra (27) as place of supply — user must edit before finalizing.
-      await convertQuotationToInvoice(
+      await convertQuotationWithBusinessProfile(
         quotation,
-        DEFAULT_SUPPLIER,
         clientSnapshot,
-        'regular',
-        '27',
-        'tax_invoice'
+        placeOfSupply
       );
       await loadAll();
       setInvoiceMode('list');
@@ -392,11 +430,38 @@ export default function DocumentsScreen() {
         'Invoice draft created from quotation. Review GST rates and place of supply before finalizing.',
         [{ text: 'OK' }]
       );
-    } catch {
-      Alert.alert('Error', 'Could not convert this quotation.');
+    } catch (error) {
+      showInvoiceError('Could not convert quotation', error);
     } finally {
       setSaving(false);
     }
+  }
+
+  function openSettings() {
+    router.push('/settings');
+  }
+
+  function showInvoiceError(title: string, error: unknown) {
+    if (error instanceof InvoiceBusinessProfileRequiredError) {
+      Alert.alert(
+        'Business profile required',
+        error.message,
+        [
+          { text: 'Cancel', style: 'cancel' },
+          { text: 'Open Settings', onPress: openSettings },
+        ]
+      );
+      return;
+    }
+
+    Alert.alert(
+      title,
+      error instanceof InvoiceValidationError
+        ? firstInvoiceFormError(error.fieldErrors) ?? error.message
+        : error instanceof Error
+          ? error.message
+          : 'Please try again.'
+    );
   }
 
   function goBackInvoice() {
@@ -646,13 +711,32 @@ export default function DocumentsScreen() {
   // ── Invoice sub-screens ───────────────────────────────────────────────────
 
   if (invoiceMode === 'add') {
+    if (!profileAvailable || !businessProfile) {
+      return (
+        <View style={screenStyle}>
+          <View style={styles.content}>
+            <Pressable onPress={goBackInvoice} hitSlop={8}>
+              <Text style={[styles.backLink, { color: theme.accent }]}>← Invoices</Text>
+            </Pressable>
+            <ProfileAccessNotice
+              loading={profileLoading}
+              error={profileError}
+              onRetry={() => void loadBusinessProfile()}
+              onSettings={openSettings}
+              theme={theme}
+            />
+          </View>
+        </View>
+      );
+    }
+
     return (
       <View style={screenStyle}>
         <View style={styles.content}>
           <InvoiceForm
             clients={clients}
-            supplierSnapshot={DEFAULT_SUPPLIER}
-            registrationStatus="regular"
+            supplierSnapshot={supplierSnapshotFromBusinessProfile(businessProfile)}
+            registrationStatus={businessProfile.registrationStatus}
             onSubmit={handleCreateInvoice}
             onCancel={goBackInvoice}
             submitLabel={saving ? 'Saving…' : 'Save invoice'}
@@ -663,6 +747,25 @@ export default function DocumentsScreen() {
   }
 
   if (invoiceMode === 'edit' && selectedInvoice) {
+    if (!profileAvailable || !businessProfile) {
+      return (
+        <View style={screenStyle}>
+          <View style={styles.content}>
+            <Pressable onPress={goBackInvoice} hitSlop={8}>
+              <Text style={[styles.backLink, { color: theme.accent }]}>← Invoice</Text>
+            </Pressable>
+            <ProfileAccessNotice
+              loading={profileLoading}
+              error={profileError}
+              onRetry={() => void loadBusinessProfile()}
+              onSettings={openSettings}
+              theme={theme}
+            />
+          </View>
+        </View>
+      );
+    }
+
     const editInitial: InvoiceFormData = {
       documentType: selectedInvoice.documentType,
       clientId: selectedInvoice.clientId ?? '',
@@ -685,8 +788,8 @@ export default function DocumentsScreen() {
           <InvoiceForm
             initialValues={editInitial}
             clients={clients}
-            supplierSnapshot={DEFAULT_SUPPLIER}
-            registrationStatus="regular"
+            supplierSnapshot={supplierSnapshotFromBusinessProfile(businessProfile)}
+            registrationStatus={businessProfile.registrationStatus}
             onSubmit={handleUpdateInvoice}
             onCancel={goBackInvoice}
             submitLabel={saving ? 'Updating…' : 'Update invoice'}
@@ -744,6 +847,32 @@ export default function DocumentsScreen() {
               </Text>
             ) : null}
           </View>
+
+          <DetailCard theme={theme} title="Supplier">
+            <Text style={[styles.detailPrimary, { color: theme.text }]}>
+              {inv.supplierSnapshot.name}
+            </Text>
+            {inv.supplierSnapshot.businessName ? (
+              <Text style={[styles.detailSecondary, { color: theme.textSecondary }]}>
+                {inv.supplierSnapshot.businessName}
+              </Text>
+            ) : null}
+            {inv.supplierSnapshot.gstin ? (
+              <Text style={[styles.detailSecondary, { color: theme.textSecondary }]}>
+                GSTIN: {inv.supplierSnapshot.gstin}
+              </Text>
+            ) : null}
+            {inv.supplierSnapshot.address ? (
+              <Text style={[styles.detailSecondary, { color: theme.textSecondary }]}>
+                {inv.supplierSnapshot.address}
+              </Text>
+            ) : null}
+            {inv.supplierSnapshot.stateCode ? (
+              <Text style={[styles.detailSecondary, { color: theme.textSecondary }]}>
+                State code: {inv.supplierSnapshot.stateCode}
+              </Text>
+            ) : null}
+          </DetailCard>
 
           {/* Client */}
           {inv.clientSnapshot ? (
@@ -826,22 +955,36 @@ export default function DocumentsScreen() {
             </Text>
           </View>
 
+          {!profileAvailable ? (
+            <ProfileAccessNotice
+              loading={profileLoading}
+              error={profileError}
+              onRetry={() => void loadBusinessProfile()}
+              onSettings={openSettings}
+              theme={theme}
+            />
+          ) : null}
+
           {/* Actions */}
           <View style={styles.detailActions}>
             {isDraft ? (
               <>
-                <Pressable
-                  onPress={() => setInvoiceMode('edit')}
-                  style={[styles.actionBtn, { backgroundColor: theme.accent }]}
-                >
-                  <Text style={styles.actionBtnTextPrimary}>Edit invoice</Text>
-                </Pressable>
-                <Pressable
-                  onPress={handleFinalizeInvoice}
-                  style={[styles.actionBtn, { backgroundColor: theme.success }]}
-                >
-                  <Text style={styles.actionBtnTextPrimary}>Finalize &amp; number</Text>
-                </Pressable>
+                {profileAvailable ? (
+                  <Pressable
+                    onPress={() => setInvoiceMode('edit')}
+                    style={[styles.actionBtn, { backgroundColor: theme.accent }]}
+                  >
+                    <Text style={styles.actionBtnTextPrimary}>Edit invoice</Text>
+                  </Pressable>
+                ) : null}
+                {profileAvailable ? (
+                  <Pressable
+                    onPress={handleFinalizeInvoice}
+                    style={[styles.actionBtn, { backgroundColor: theme.success }]}
+                  >
+                    <Text style={styles.actionBtnTextPrimary}>Finalize &amp; number</Text>
+                  </Pressable>
+                ) : null}
                 <Pressable
                   onPress={handleDeleteInvoice}
                   style={[styles.actionBtn, { borderWidth: 1, borderColor: theme.accent }]}
@@ -883,15 +1026,29 @@ export default function DocumentsScreen() {
           GST invoices for your clients.
         </Text>
 
+        {!profileAvailable ? (
+          <ProfileAccessNotice
+            loading={profileLoading}
+            error={profileError}
+            onRetry={() => void loadBusinessProfile()}
+            onSettings={openSettings}
+            theme={theme}
+          />
+        ) : null}
+
         <View style={styles.addRow}>
           <Pressable
             onPress={() => setInvoiceMode('add')}
+            disabled={saving || !profileAvailable}
+            accessibilityState={{ disabled: saving || !profileAvailable }}
             style={[styles.addBtn, styles.addBtnFlex, { backgroundColor: theme.accent }]}
           >
             <Text style={styles.addBtnText}>+ New invoice</Text>
           </Pressable>
           <Pressable
             onPress={() => setConvertPickerVisible(true)}
+            disabled={saving || !profileAvailable}
+            accessibilityState={{ disabled: saving || !profileAvailable }}
             style={[
               styles.addBtn,
               styles.addBtnFlex,
@@ -998,7 +1155,13 @@ export default function DocumentsScreen() {
               {quotations.map((q) => (
                 <Pressable
                   key={q.id}
-                  onPress={() => void handleConvertQuotation(q)}
+                  disabled={saving || !profileAvailable}
+                  onPress={() => {
+                    if (!profileAvailable) return;
+                    setConversionQuotation(q);
+                    setConvertPickerVisible(false);
+                    setPlaceOfSupplyPickerVisible(true);
+                  }}
                   style={[styles.pickerRow, { borderBottomColor: theme.border }]}
                 >
                   <View style={styles.pickerRowMain}>
@@ -1016,6 +1179,54 @@ export default function DocumentsScreen() {
               ))}
             </ScrollView>
           )}
+        </View>
+      </Modal>
+
+      <Modal
+        visible={placeOfSupplyPickerVisible}
+        animationType="slide"
+        presentationStyle="pageSheet"
+        onRequestClose={() => {
+          setPlaceOfSupplyPickerVisible(false);
+          setConversionQuotation(null);
+        }}
+      >
+        <View style={[styles.modalContainer, { backgroundColor: theme.background }]}>
+          <View style={[styles.pickerHeader, { borderBottomColor: theme.border }]}>
+            <Text style={[styles.pickerTitle, { color: theme.text }]}>
+              Confirm place of supply
+            </Text>
+            <Pressable
+              onPress={() => {
+                setPlaceOfSupplyPickerVisible(false);
+                setConversionQuotation(null);
+              }}
+              hitSlop={8}
+            >
+              <Text style={[styles.pickerClose, { color: theme.accent }]}>Cancel</Text>
+            </Pressable>
+          </View>
+          <Text style={[styles.placeOfSupplyHelp, { color: theme.textSecondary }]}>
+            Select the place of supply for this invoice. It is not inferred from the quotation address.
+          </Text>
+          <ScrollView>
+            {INDIA_STATE_CODES.map((state) => (
+              <Pressable
+                key={state.code}
+                disabled={saving || !profileAvailable || !conversionQuotation}
+                onPress={() => {
+                  if (conversionQuotation) {
+                    void handleConvertQuotation(conversionQuotation, state.code);
+                  }
+                }}
+                style={[styles.pickerRow, { borderBottomColor: theme.border }]}
+              >
+                <Text style={[styles.pickerRowMeta, { color: theme.text }]}>
+                  {state.code} · {state.name}
+                </Text>
+              </Pressable>
+            ))}
+          </ScrollView>
         </View>
       </Modal>
     </View>
@@ -1216,6 +1427,58 @@ function EmptyState({
       <Text style={[styles.emptyDescription, { color: theme.textSecondary }]}>
         {isEmpty ? emptyDesc : filteredDesc}
       </Text>
+    </View>
+  );
+}
+
+function ProfileAccessNotice({
+  loading,
+  error,
+  onRetry,
+  onSettings,
+  theme,
+}: {
+  loading: boolean;
+  error: string;
+  onRetry: () => void;
+  onSettings: () => void;
+  theme: (typeof Colors)[keyof typeof Colors];
+}) {
+  const title = loading
+    ? 'Loading business profile…'
+    : error
+      ? 'Could not load business profile'
+      : 'Business profile required';
+  const description = loading
+    ? 'Invoice actions will be available when profile loading completes.'
+    : error
+      ? error
+      : 'Complete Settings → Business Profile before creating or editing invoices, finalizing invoices, or converting a quotation.';
+
+  return (
+    <View
+      style={[
+        styles.profileNotice,
+        { backgroundColor: theme.backgroundElement, borderColor: theme.border },
+      ]}
+    >
+      <Text style={[styles.profileNoticeTitle, { color: theme.text }]}>{title}</Text>
+      <Text style={[styles.profileNoticeText, { color: theme.textSecondary }]}>
+        {description}
+      </Text>
+      {loading ? <ActivityIndicator color={theme.accent} /> : null}
+      {error && !loading ? (
+        <Pressable onPress={onRetry} hitSlop={8}>
+          <Text style={[styles.profileNoticeAction, { color: theme.accent }]}>
+            Retry loading
+          </Text>
+        </Pressable>
+      ) : null}
+      <Pressable onPress={onSettings} hitSlop={8}>
+        <Text style={[styles.profileNoticeAction, { color: theme.accent }]}>
+          Open Settings → Business Profile
+        </Text>
+      </Pressable>
     </View>
   );
 }
@@ -1510,6 +1773,34 @@ const styles = StyleSheet.create({
     fontFamily: Fonts.sans,
     fontSize: 12,
     lineHeight: 18,
+  },
+  profileNotice: {
+    borderWidth: 1,
+    borderRadius: 8,
+    padding: Spacing.three,
+    marginBottom: Spacing.three,
+    gap: Spacing.two,
+  },
+  profileNoticeTitle: {
+    fontFamily: Fonts.sans,
+    fontSize: 15,
+    fontWeight: '700',
+  },
+  profileNoticeText: {
+    fontFamily: Fonts.sans,
+    fontSize: 13,
+    lineHeight: 19,
+  },
+  profileNoticeAction: {
+    fontFamily: Fonts.sans,
+    fontSize: 14,
+    fontWeight: '600',
+  },
+  placeOfSupplyHelp: {
+    fontFamily: Fonts.sans,
+    fontSize: 14,
+    lineHeight: 21,
+    padding: Spacing.three,
   },
   detailActions: {
     gap: Spacing.two,
