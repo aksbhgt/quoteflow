@@ -1,0 +1,276 @@
+import { useState } from 'react';
+import { Pressable, StyleSheet, Text, TextInput, View, useColorScheme } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
+
+import { Colors, Fonts, Spacing } from '@/constants/theme';
+import LegacyDataRecoveryPanel from '@/features/legacy-data-recovery/legacy-data-recovery-panel';
+
+import { useAuth } from './auth-context';
+
+type Mode = 'sign-in' | 'sign-up';
+
+function errorText(error: unknown): string {
+  return error instanceof Error
+    ? error.message
+    : 'Authentication failed. Please try again.';
+}
+
+export default function SignInScreen() {
+  const scheme = useColorScheme();
+  const theme = Colors[scheme === 'dark' ? 'dark' : 'light'];
+  const { signIn, signUp, resendVerificationEmail, authConfigurationError } = useAuth();
+  const [mode, setMode] = useState<Mode>('sign-in');
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+
+  async function submit() {
+    setError('');
+    setNotice('');
+    if (!email.trim() || !password) {
+      setError('Enter your email and password.');
+      return;
+    }
+
+    setBusy(true);
+    try {
+      if (mode === 'sign-in') {
+        await signIn(email, password);
+      } else {
+        const confirmationRequired = await signUp(email, password);
+        if (confirmationRequired) {
+          setNotice(
+            'Check your email to confirm your account, then return here to sign in.'
+          );
+        }
+      }
+    } catch (submitError) {
+      setError(errorText(submitError));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleResendVerification() {
+    setError('');
+    setNotice('');
+    if (!email.trim() || !password) {
+      setError('Enter your email and password to resend the verification email.');
+      return;
+    }
+
+    setBusy(true);
+    try {
+      const result = await resendVerificationEmail(email, password);
+      if (result === 'already-verified') {
+        setNotice('This email is already verified. You can sign in.');
+      } else {
+        setNotice('Verification email sent. Check your inbox, then return here to sign in.');
+      }
+    } catch (submitError) {
+      setError(errorText(submitError));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const title = mode === 'sign-in' ? 'Welcome back' : 'Create your account';
+
+  return (
+    <SafeAreaView style={[styles.safeArea, { backgroundColor: theme.background }]}>
+      <View style={styles.container}>
+        <Text style={[styles.brand, { color: theme.text }]}>quoteflow.</Text>
+        <Text style={[styles.title, { color: theme.text }]}>{title}</Text>
+        <Text style={[styles.description, { color: theme.textSecondary }]}>
+          Sign in to access your business workspace.
+        </Text>
+
+        <Text style={[styles.label, { color: theme.text }]}>Email</Text>
+        <TextInput
+          accessibilityLabel="Email"
+          autoCapitalize="none"
+          autoComplete="email"
+          autoCorrect={false}
+          keyboardType="email-address"
+          onChangeText={setEmail}
+          placeholder="you@example.com"
+          placeholderTextColor={theme.muted}
+          style={[
+            styles.input,
+            {
+              color: theme.text,
+              backgroundColor: theme.backgroundElement,
+              borderColor: theme.border,
+            },
+          ]}
+          textContentType="emailAddress"
+          value={email}
+        />
+
+        <Text style={[styles.label, { color: theme.text }]}>Password</Text>
+        <TextInput
+          accessibilityLabel="Password"
+          autoCapitalize="none"
+          autoComplete={mode === 'sign-up' ? 'new-password' : 'current-password'}
+          onChangeText={setPassword}
+          onSubmitEditing={() => void submit()}
+          placeholder="Password"
+          placeholderTextColor={theme.muted}
+          secureTextEntry
+          style={[
+            styles.input,
+            {
+              color: theme.text,
+              backgroundColor: theme.backgroundElement,
+              borderColor: theme.border,
+            },
+          ]}
+          textContentType={mode === 'sign-up' ? 'newPassword' : 'password'}
+          value={password}
+        />
+
+        {authConfigurationError ? (
+          <Text accessibilityRole="alert" style={[styles.message, { color: theme.accent }]}>
+            {authConfigurationError}
+          </Text>
+        ) : null}
+        {error ? (
+          <Text accessibilityRole="alert" style={[styles.message, { color: theme.accent }]}>
+            {error}
+          </Text>
+        ) : null}
+        {notice ? (
+          <Text accessibilityRole="status" style={[styles.message, { color: theme.success }]}>
+            {notice}
+          </Text>
+        ) : null}
+
+        <Pressable
+          accessibilityRole="button"
+          disabled={busy}
+          onPress={() => void submit()}
+          style={[
+            styles.primaryButton,
+            { backgroundColor: theme.accent, opacity: busy ? 0.7 : 1 },
+          ]}>
+          <Text style={styles.primaryButtonText}>
+            {busy
+              ? 'Please wait...'
+              : mode === 'sign-in'
+                ? 'Sign in'
+                : 'Create account'}
+          </Text>
+        </Pressable>
+
+        <Pressable
+          accessibilityRole="button"
+          disabled={busy}
+          onPress={() => {
+            setMode((current) =>
+              current === 'sign-in' ? 'sign-up' : 'sign-in'
+            );
+            setError('');
+            setNotice('');
+          }}
+          style={styles.switchMode}>
+          <Text style={[styles.switchModeText, { color: theme.accent }]}>
+            {mode === 'sign-in'
+              ? 'New to QuoteFlow? Create an account'
+              : 'Already have an account? Sign in'}
+          </Text>
+        </Pressable>
+
+        <Pressable
+          accessibilityRole="button"
+          disabled={busy}
+          onPress={() => void handleResendVerification()}
+          style={styles.switchMode}>
+          <Text style={[styles.switchModeText, { color: theme.textSecondary }]}>
+            Resend verification email
+          </Text>
+        </Pressable>
+
+        <LegacyDataRecoveryPanel />
+      </View>
+    </SafeAreaView>
+  );
+}
+
+const styles = StyleSheet.create({
+  safeArea: {
+    flex: 1,
+  },
+  container: {
+    width: '100%',
+    maxWidth: 480,
+    alignSelf: 'center',
+    flex: 1,
+    justifyContent: 'center',
+    paddingHorizontal: Spacing.three,
+    paddingVertical: Spacing.four,
+  },
+  brand: {
+    fontFamily: Fonts.sans,
+    fontSize: 24,
+    fontWeight: '700',
+    marginBottom: Spacing.four,
+  },
+  title: {
+    fontFamily: Fonts.sans,
+    fontSize: 28,
+    fontWeight: '700',
+    marginBottom: Spacing.one,
+  },
+  description: {
+    fontFamily: Fonts.sans,
+    fontSize: 15,
+    lineHeight: 22,
+    marginBottom: Spacing.four,
+  },
+  label: {
+    fontFamily: Fonts.sans,
+    fontSize: 14,
+    fontWeight: '600',
+    marginBottom: Spacing.two,
+  },
+  input: {
+    minHeight: 50,
+    borderWidth: 1,
+    borderRadius: 6,
+    paddingHorizontal: Spacing.three,
+    fontFamily: Fonts.sans,
+    fontSize: 16,
+    marginBottom: Spacing.three,
+  },
+  message: {
+    fontFamily: Fonts.sans,
+    fontSize: 14,
+    lineHeight: 20,
+    marginBottom: Spacing.three,
+  },
+  primaryButton: {
+    minHeight: 50,
+    borderRadius: 6,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginTop: Spacing.one,
+  },
+  primaryButtonText: {
+    color: '#FFFFFF',
+    fontFamily: Fonts.sans,
+    fontSize: 15,
+    fontWeight: '700',
+  },
+  switchMode: {
+    alignSelf: 'center',
+    padding: Spacing.three,
+  },
+  switchModeText: {
+    fontFamily: Fonts.sans,
+    fontSize: 14,
+    fontWeight: '600',
+    textAlign: 'center',
+  },
+});

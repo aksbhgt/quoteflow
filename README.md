@@ -1,56 +1,111 @@
-# Welcome to your Expo app 👋
+# QuoteFlow
 
-This is an [Expo](https://expo.dev) project created with [`create-expo-app`](https://www.npmjs.com/package/create-expo-app).
+QuoteFlow is an Android-first business document app for Indian freelancers and small service businesses. It helps manage clients, quotations, and GST-aware invoice drafts with a mobile-first workflow.
 
-## Get started
+## Current architecture
 
-1. Install dependencies
+- **Mobile app:** Expo + React Native + TypeScript + Expo Router
+- **Authentication:** Firebase Authentication (email/password, ID token verified by backend)
+- **Backend API:** FastAPI (Python)
+- **Database:** MongoDB Atlas (transaction-capable deployment required for full mutation atomicity)
+
+> Legacy/reference: earlier project phases explored a Supabase-based design. Supabase materials may exist locally for reference, but the active application architecture is Firebase + FastAPI + MongoDB.
+
+## Repository layout
+
+- `src/` — Expo Router app and mobile features
+- `backend/` — FastAPI backend, MongoDB data access, Firebase Admin verification, backend tests
+- `assets/` — app assets
+- `docs`/status files in repo root (`DEVELOPMENT_STATUS.md`, `ARCHITECTURE.md`, `PROJECT_CONTEXT.md`)
+
+## Prerequisites
+
+- Node.js (LTS recommended) and npm
+- Python 3.12+ (for backend)
+- A Firebase project (for mobile auth / backend token verification)
+- A MongoDB Atlas deployment (replica set / transaction-capable) for backend runtime and real integration tests
+
+## Frontend (Expo app) setup
+
+1. Install dependencies:
 
    ```bash
    npm install
    ```
 
-2. Start the app
+2. Create local environment file from the example (do **not** commit secrets):
 
    ```bash
-   npx expo start
+   cp .env.example .env
    ```
 
-In the output, you'll find options to open the app in a
+3. Fill in the required public Firebase/API values in `.env` (see `.env.example` for keys). Never put service-account credentials or private secrets in Expo `EXPO_PUBLIC_*` variables.
 
-- [development build](https://docs.expo.dev/develop/development-builds/introduction/)
-- [Android emulator](https://docs.expo.dev/workflow/android-studio-emulator/)
-- [iOS simulator](https://docs.expo.dev/workflow/ios-simulator/)
-- [Expo Go](https://expo.dev/go), a limited sandbox for trying out app development with Expo
+4. Start the app:
 
-You can start developing by editing the files inside the **src/app** directory. This project uses [file-based routing](https://docs.expo.dev/router/introduction).
+   ```bash
+   npm run start
+   ```
 
-## Get a fresh project
-
-When you're ready, run:
+Other useful commands:
 
 ```bash
-npm run reset-project
+npm run android
+npm run ios
+npm run web
+npm run lint
+npm test
+npx tsc --noEmit
 ```
 
-This command will move the starter code to the **example** directory and create a blank **src/app** directory where you can start developing.
+## Backend (FastAPI) setup
 
-### Other setup steps
+See [`backend/README.md`](backend/README.md) for full backend instructions.
 
-- To set up ESLint for linting, run `npx expo lint`, or follow our guide on ["Using ESLint and Prettier"](https://docs.expo.dev/guides/using-eslint/)
-- If you'd like to set up unit testing, follow our guide on ["Unit Testing with Jest"](https://docs.expo.dev/develop/unit-testing/)
-- Learn more about the TypeScript setup in this template in our guide on ["Using TypeScript"](https://docs.expo.dev/guides/typescript/)
+Quick start:
 
-## Learn more
+```bash
+cd backend
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -r requirements.txt
+cp .env.example .env
+# Edit backend/.env with local/dev values (never commit real credentials)
+uvicorn app.main:app --reload
+```
 
-To learn more about developing your project with Expo, look at the following resources:
+## Environment configuration
 
-- [Expo documentation](https://docs.expo.dev/): Learn fundamentals, or go into advanced topics with our [guides](https://docs.expo.dev/guides).
-- [Learn Expo tutorial](https://docs.expo.dev/tutorial/introduction/): Follow a step-by-step tutorial where you'll create a project that runs on Android, iOS, and the web.
+- Root `.env.example` — Expo/Firebase public config and API URL.
+- `backend/.env.example` — backend runtime config (MongoDB, Firebase Admin service-account path, app settings).
 
-## Join the community
+Use example files as templates only. Do not commit `.env` files, Firebase service-account JSON files, or real credentials.
 
-Join our community of developers creating universal apps.
+## Tests
 
-- [Expo on GitHub](https://github.com/expo/expo): View our open source platform and contribute.
-- [Discord community](https://chat.expo.dev): Chat with Expo users and ask questions.
+### Frontend
+```bash
+npm test
+```
+
+### Backend (isolated fake DB / unit-style API tests)
+```bash
+cd backend
+source .venv/bin/activate
+python -m pytest -q
+```
+
+### Backend real MongoDB integration tests (opt-in)
+Real MongoDB integration tests are skipped unless `MONGODB_TEST_URI` and `MONGODB_TEST_DATABASE` are explicitly set to an **isolated test database**.
+
+```bash
+cd backend
+source .venv/bin/activate
+MONGODB_TEST_URI="<isolated-test-db-uri>" MONGODB_TEST_DATABASE="<isolated-test-db-name>" python -m pytest -q tests/test_real_mongo_integration.py
+```
+
+**Warning:** never point integration tests at production or application data.
+
+## Project status
+
+See [`DEVELOPMENT_STATUS.md`](DEVELOPMENT_STATUS.md) for milestone progress, verified test results, and known limitations.

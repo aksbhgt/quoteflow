@@ -1,0 +1,10 @@
+fastapi
+uvicorn[standard]
+pydantic-settings
+pymongo
+firebase-admin
+python-dotenv
+
+# Tests
+pytest>=8.0
+httpx>=0.27

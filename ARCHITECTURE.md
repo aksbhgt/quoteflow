@@ -1,86 +1,67 @@
 # QuoteFlow — Architecture
 
-## Application
-Expo + React Native + TypeScript + Expo Router.
+## Current architecture (active)
 
-Responsibilities:
-- UI and navigation
-- Form validation for user experience
-- Supabase authentication
-- Reading RLS-protected data
-- Calling approved database RPCs
-- Generating and sharing PDFs on-device
+QuoteFlow currently uses an Expo mobile client with a FastAPI backend.
 
-## Backend
-Supabase provides:
-- Authentication
-- PostgreSQL database
-- Row Level Security
-- Database functions (RPC)
-- Edge Functions
-- Optional storage when genuinely required
+### Mobile app
+- **Stack:** Expo + React Native + TypeScript + Expo Router
+- **Responsibilities:**
+  - UI and navigation
+  - Form validation for UX
+  - Firebase Authentication (client-side sign-in/session)
+  - Calling backend API endpoints with Firebase ID token (`Authorization: Bearer ...`)
+  - Local draft/business workflows as currently implemented in the app
+  - PDF generation/sharing on-device (Expo Print / Sharing) where implemented
 
-No separate backend server is planned for V1.
+### Backend API
+- **Stack:** FastAPI (Python), Firebase Admin SDK, PyMongo
+- **Responsibilities:**
+  - Verify Firebase ID tokens (including revoked/expired/invalid/disabled-user checks)
+  - Enforce account bootstrap/profile access rules
+  - Enforce tenant ownership (account-scoped data access)
+  - Validate request payloads (strict schemas)
+  - Apply idempotency and optimistic concurrency controls
+  - Execute MongoDB mutations using transactions where supported
 
-## Data entities
-- profiles
-- clients
-- documents
-- document_items
-- payments
-- document_sequences
+### Data store
+- **Database:** MongoDB Atlas (transaction-capable deployment required for full multi-document atomicity)
+- **Core collections (current backend):** accounts, business_profiles, clients, quotations, invoices, and idempotency/mutation/sequence records
+- **Key integrity controls:**
+  - Account-scoped queries (`account_uid` ownership)
+  - Optimistic version checks (`expected_version` / version increments)
+  - Deterministic idempotency fingerprints and stored replay responses
+  - Unique indexes for idempotency/numbering constraints
+  - MongoDB transactions for multi-document mutations (fail-safe 503 when unsupported)
 
-All user-owned records must have clear ownership relationships.
+### Main API areas (current)
+- Health
+- Account bootstrap / business profile
+- Clients CRUD
+- Quotations CRUD + status transitions
+- Invoices (draft-only backend behavior; no finalization/number allocation in current hardened backend path)
 
-## Database access
-- Reads use RLS-protected tables or views.
-- Critical writes use transactional RPC functions.
-- Document item ownership must be validated through its parent document.
-- Privileged helper functions belong in a private schema.
-- SECURITY DEFINER functions must use a restricted search_path, schema-qualified references and explicit permissions.
-- Expose only necessary RPC entry points through an API-accessible schema.
+## Security principles (current)
+- Never trust client-supplied ownership identifiers for authorization.
+- Backend derives identity from verified Firebase token.
+- Protected endpoints require active (non-closed) account access.
+- Closed accounts cannot access protected endpoints or bootstrap/reactivate.
+- No automatic deletion/purge of financial records on account closure.
+- No secrets/service-account credentials in the mobile app.
+- Use isolated test databases for real Mongo integration tests; never production.
 
-## Document lifecycle
-Draft -> Finalized -> Cancelled/Void
+## PDF / document rendering
+- PDF generation remains on-device using Expo Print / Sharing.
+- Draft documents must be clearly labeled (e.g. draft watermark) where applicable.
+- Do not store PDFs in MongoDB.
 
-- Drafts can be edited.
-- Finalized invoices are immutable.
-- Issued invoice numbers are never reused.
-- Corrections must preserve the original financial record.
-- Formal credit-note support is a later milestone.
+## Legacy/reference (Supabase exploration)
 
-## Invoice numbering
-- Separate quotation and invoice sequences.
-- Financial-year-aware numbering.
-- Allocate invoice numbers during finalization.
-- Use database row locking to prevent concurrent duplicate numbers.
+The repository contains historical Supabase-oriented planning/migration material (`supabase/` local reference directory, older status notes). This is retained for historical context only and is **not** the active runtime architecture.
 
-## GST
-Keep business registration status separate from supply tax treatment.
-Tax calculations and document eligibility must be validated on the server.
-Mixed supplies and special GST cases require CA-reviewed rules.
+Historical Supabase design ideas included:
+- Supabase Auth + PostgreSQL + RLS + RPC/Edge Functions
+- SQL migrations/pgTAP for account/document workflows
+- Server-side invoice numbering/finalization RPC contracts (not the active Mongo/Firebase runtime)
 
-## Edge Functions
-Planned:
-- ai-assist: text suggestions only.
-- send-reminder: optional future functionality.
-
-AI functions must authenticate users, validate inputs, enforce quotas and protect provider secrets.
-
-## PDF
-Use a shared document rendering system with distinct layouts for:
-- Tax Invoice
-- Bill of Supply
-- Non-GST document
-- Quotation
-
-Generate PDFs on-device using Expo Print and share using Expo Sharing.
-Do not store PDFs in PostgreSQL.
-
-## Security principles
-- RLS on every user-owned table.
-- No service-role keys in the mobile application.
-- No AI secrets in EXPO_PUBLIC variables.
-- Server-side validation and financial calculations.
-- Append-only payment history.
-- Explicit authorization for every privileged operation.
+If Supabase is revisited in the future, it requires a deliberate migration plan and compatibility verification. Do not treat Supabase docs/artifacts as the current production architecture.

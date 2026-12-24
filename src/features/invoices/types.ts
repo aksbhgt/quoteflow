@@ -225,6 +225,7 @@ export type Invoice = {
   terms: string | null;
   /** If this invoice was converted from a quotation, the quotation ID. */
   sourceQuotationId: string | null;
+  version: number;
   createdAt: string;
   updatedAt: string;
   finalizedAt: string | null;

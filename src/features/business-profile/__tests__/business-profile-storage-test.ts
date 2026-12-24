@@ -3,13 +3,28 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import {
   BusinessProfileNotFoundError,
   BusinessProfileStorageError,
+  cacheBusinessProfile,
   getBusinessProfile,
   saveBusinessProfile,
   updateBusinessProfile,
 } from '../business-profile-storage';
 import type { BusinessProfileFormData } from '../types';
 
-const STORAGE_KEY = '@quoteflow/business_profile';
+const mockGetFirebaseAuth = jest.fn();
+
+jest.mock('../../auth/firebase-client', () => ({
+  getFirebaseAuth: () => mockGetFirebaseAuth(),
+}));
+
+const STORAGE_KEY =
+  '@quoteflow/accounts/test-user/business_profile';
+const LEGACY_STORAGE_KEY = '@quoteflow/business_profile';
+
+function setAuthenticatedUser(uid: string): void {
+  mockGetFirebaseAuth.mockReturnValue({
+    currentUser: { uid, emailVerified: true },
+  });
+}
 
 function makeFormData(
   overrides: Partial<BusinessProfileFormData> = {}
@@ -26,6 +41,7 @@ function makeFormData(
 }
 
 beforeEach(async () => {
+  setAuthenticatedUser('test-user');
   await AsyncStorage.clear();
 });
 
@@ -82,8 +98,63 @@ describe('business profile storage', () => {
     await expect(getBusinessProfile()).resolves.toEqual(updated);
   });
 
+  test('synchronizes an authoritative remote profile into the local cache', async () => {
+    await saveBusinessProfile(makeFormData());
+
+    const cached = await cacheBusinessProfile(
+      makeFormData({
+        ownerName: 'Remote Owner',
+        businessName: 'Remote Business',
+        registrationStatus: 'unregistered',
+        gstin: '',
+        address: '456 Park Road, Delhi',
+        stateCode: '07',
+      })
+    );
+
+    expect(cached).toMatchObject({
+      ownerName: 'Remote Owner',
+      businessName: 'Remote Business',
+      registrationStatus: 'unregistered',
+      gstin: null,
+      stateCode: '07',
+    });
+    await expect(getBusinessProfile()).resolves.toEqual(cached);
+  });
+
   test('returns null when the profile key is missing', async () => {
     await expect(getBusinessProfile()).resolves.toBeNull();
+  });
+
+  test('does not adopt unscoped legacy profiles for the authenticated account', async () => {
+    const legacy = JSON.stringify({
+      ownerName: 'Legacy Owner',
+      businessName: 'Legacy Business',
+      registrationStatus: 'unregistered',
+      gstin: null,
+      address: 'Legacy address',
+      stateCode: '27',
+    });
+    await AsyncStorage.setItem(LEGACY_STORAGE_KEY, legacy);
+
+    await expect(getBusinessProfile()).resolves.toBeNull();
+    expect(await AsyncStorage.getItem(LEGACY_STORAGE_KEY)).toBe(legacy);
+    expect(await AsyncStorage.getItem(STORAGE_KEY)).toBeNull();
+  });
+
+  test('keeps cached profiles separate when authenticated accounts switch', async () => {
+    const profileA = await saveBusinessProfile(makeFormData());
+
+    setAuthenticatedUser('account-b');
+    await expect(getBusinessProfile()).resolves.toBeNull();
+    const profileB = await saveBusinessProfile(
+      makeFormData({ businessName: 'Account B Business' })
+    );
+
+    setAuthenticatedUser('test-user');
+    await expect(getBusinessProfile()).resolves.toEqual(profileA);
+    setAuthenticatedUser('account-b');
+    await expect(getBusinessProfile()).resolves.toEqual(profileB);
   });
 
   test('does not update when no profile exists', async () => {

@@ -1,0 +1,83 @@
+import { useState } from 'react';
+import { Pressable, StyleSheet, Text, View, useColorScheme } from 'react-native';
+
+import { Colors, Fonts, Spacing } from '@/constants/theme';
+import { useAuth } from '@/features/auth/auth-context';
+import BusinessProfileScreen from '@/features/business-profile/business-profile-screen';
+import LegacyDataRecoveryPanel from '@/features/legacy-data-recovery/legacy-data-recovery-panel';
+
+export default function SettingsScreen() {
+  const scheme = useColorScheme();
+  const theme = Colors[scheme === 'dark' ? 'dark' : 'light'];
+  const { signOut } = useAuth();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+
+  async function handleSignOut() {
+    setError('');
+    setBusy(true);
+    try {
+      await signOut();
+    } catch (signOutError) {
+      setError(
+        signOutError instanceof Error
+          ? signOutError.message
+          : 'Could not sign out. Please try again.'
+      );
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <View style={[styles.container, { backgroundColor: theme.background }]}>
+      <BusinessProfileScreen />
+      <View style={[styles.footer, { borderTopColor: theme.border }]}>
+        <LegacyDataRecoveryPanel />
+        {error ? (
+          <Text accessibilityRole="alert" style={[styles.error, { color: theme.accent }]}>
+            {error}
+          </Text>
+        ) : null}
+        <Pressable
+          accessibilityRole="button"
+          disabled={busy}
+          onPress={() => void handleSignOut()}
+          style={[styles.button, { borderColor: theme.border }]}>
+          <Text style={[styles.buttonText, { color: theme.text }]}>
+            {busy ? 'Signing out...' : 'Sign out'}
+          </Text>
+        </Pressable>
+      </View>
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  container: {
+    flex: 1,
+  },
+  footer: {
+    paddingHorizontal: Spacing.three,
+    paddingBottom: Spacing.two,
+    paddingTop: Spacing.two,
+    borderTopWidth: StyleSheet.hairlineWidth,
+  },
+  button: {
+    minHeight: 44,
+    borderWidth: 1,
+    borderRadius: 6,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  buttonText: {
+    fontFamily: Fonts.sans,
+    fontSize: 14,
+    fontWeight: '600',
+  },
+  error: {
+    fontFamily: Fonts.sans,
+    fontSize: 13,
+    marginBottom: Spacing.two,
+  },
+});

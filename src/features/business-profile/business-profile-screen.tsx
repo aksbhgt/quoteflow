@@ -11,14 +11,17 @@ import {
 } from 'react-native';
 
 import { Colors, Fonts, MaxContentWidth, Spacing } from '@/constants/theme';
+import {
+  businessProfileFormDataFromRemote,
+  BusinessProfileVersionConflictError,
+  getExistingBusinessProfile,
+  updateExistingBusinessProfile,
+} from '@/features/auth/auth-service';
+import { useAuth } from '@/features/auth/auth-context';
 import { INDIA_STATE_CODES } from '../invoices/types';
 import type { GSTRegistrationStatus } from '../invoices/types';
 import BusinessProfileForm from './business-profile-form';
-import {
-  getBusinessProfile,
-  saveBusinessProfile,
-  updateBusinessProfile,
-} from './business-profile-storage';
+import { cacheBusinessProfile } from './business-profile-storage';
 import type { BusinessProfile, BusinessProfileFormData } from './types';
 
 const REGISTRATION_LABELS: Record<GSTRegistrationStatus, string> = {
@@ -49,7 +52,10 @@ function formDataFromProfile(
 export default function BusinessProfileScreen() {
   const scheme = useColorScheme();
   const theme = Colors[scheme === 'dark' ? 'dark' : 'light'];
+  const { user } = useAuth();
+  const userId = user?.uid;
   const [profile, setProfile] = useState<BusinessProfile | null>(null);
+  const [profileVersion, setProfileVersion] = useState<number | null>(null);
   const [editing, setEditing] = useState(false);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
@@ -57,31 +63,79 @@ export default function BusinessProfileScreen() {
 
   useEffect(() => {
     let active = true;
-    getBusinessProfile()
-      .then((result) => {
+    async function loadProfile() {
+      try {
+        if (!userId) throw new Error('Sign in to load your business profile.');
+        const remoteProfile = await getExistingBusinessProfile();
+        if (!remoteProfile) {
+          throw new Error(
+            'Your business profile is not available on the server. Complete account setup before editing it.'
+          );
+        }
+
+        const cachedProfile = await cacheBusinessProfile(
+          businessProfileFormDataFromRemote(remoteProfile)
+        );
         if (!active) return;
-        setProfile(result);
-        setEditing(!result);
+        setProfile(cachedProfile);
+        setProfileVersion(remoteProfile.version);
+        setEditing(false);
         setLoadError('');
-      })
-      .catch((error: unknown) => {
+      } catch (error) {
         if (active) setLoadError(errorMessage(error));
-      })
-      .finally(() => {
+      } finally {
         if (active) setLoading(false);
-      });
+      }
+    }
+
+    void loadProfile();
 
     return () => {
       active = false;
     };
-  }, [reloadToken]);
+  }, [reloadToken, userId]);
 
   async function handleSave(data: BusinessProfileFormData) {
-    const saved = profile
-      ? await updateBusinessProfile(data)
-      : await saveBusinessProfile(data);
-    setProfile(saved);
-    setEditing(false);
+    if (!user || profileVersion === null) {
+      throw new Error('Your business profile could not be verified. Reload and try again.');
+    }
+
+    try {
+      const updatedProfile = await updateExistingBusinessProfile(
+        user.uid,
+        profileVersion,
+        data
+      );
+      const cachedProfile = await cacheBusinessProfile(
+        businessProfileFormDataFromRemote(updatedProfile)
+      );
+      setProfile(cachedProfile);
+      setProfileVersion(updatedProfile.version);
+      setEditing(false);
+    } catch (error) {
+      if (!(error instanceof BusinessProfileVersionConflictError)) throw error;
+
+      try {
+        const latestProfile = await getExistingBusinessProfile();
+        if (!latestProfile) {
+          throw new Error('The server no longer has a business profile.');
+        }
+        const cachedProfile = await cacheBusinessProfile(
+          businessProfileFormDataFromRemote(latestProfile)
+        );
+        setProfile(cachedProfile);
+        setProfileVersion(latestProfile.version);
+      } catch (refreshError) {
+        throw new AggregateError(
+          [error, refreshError],
+          'The business profile changed elsewhere, but the latest version could not be loaded. Please try again.'
+        );
+      }
+
+      throw new Error(
+        'The business profile changed on another device. Your edits are still shown. Save again to apply them over the latest version, or cancel to review the latest profile.'
+      );
+    }
   }
 
   function retryLoading() {

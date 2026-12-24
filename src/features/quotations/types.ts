@@ -58,6 +58,7 @@ export type Quotation = {
   discountAmount: number;
   /** Pre-computed: subtotal − discountAmount. */
   grandTotal: number;
+  version: number;
   createdAt: string;
   updatedAt: string;
 };

@@ -1,9 +1,9 @@
 # QuoteFlow — Project Context
 
 ## Product
-QuoteFlow is an Android-first SaaS application for Indian freelancers, independent professionals and small service businesses.
+QuoteFlow is an Android-first business app for Indian freelancers, independent professionals, and small service businesses.
 
-Its purpose is to make creating quotations, invoices and tracking payments fast, simple and professional.
+Its purpose is to make creating quotations, invoices, and tracking payments fast, simple, and professional.
 
 ## Target users
 - Freelancers
@@ -12,45 +12,43 @@ Its purpose is to make creating quotations, invoices and tracking payments fast,
 - Consultants
 - Small service providers
 
-## Technology
+## Current technology (active)
 - React Native
-- Expo SDK 58
+- Expo (SDK 58) + Expo Router
 - TypeScript
-- Expo Router
-- Supabase Auth
-- Supabase PostgreSQL
-- Supabase Edge Functions
-- Expo SecureStore
+- Firebase Authentication (mobile sign-in)
+- FastAPI backend (Python)
+- MongoDB Atlas (backend data store)
+- Firebase Admin SDK (backend token verification)
+- Expo SecureStore / local storage (as used by app flows)
 - Expo Print and Sharing
 - React Native Reanimated
 
-## Core features
-1. Authentication and account management.
+## Core features (product scope)
+1. Authentication and account bootstrap.
 2. Business profile and GST registration details.
 3. Client management.
-4. Quotation creation, editing and PDF export.
-5. Quotation-to-invoice conversion.
-6. GST-aware invoice creation.
-7. Bill of Supply and non-GST documents.
+4. Quotation creation, editing, and PDF export/sharing.
+5. Quotation-to-invoice draft conversion flow.
+6. GST-aware invoice draft creation.
+7. Bill of Supply and non-GST document support (where enabled).
 8. PDF generation and sharing.
-9. Manual payment recording and payment history.
+9. Manual payment recording and payment history (planned/partial by milestone).
 10. Dashboard and document history.
 11. Light and dark themes.
-12. Optional AI writing assistance.
+12. Optional AI writing assistance (future, after core workflow).
 
-## Financial rules
-- Store monetary values using PostgreSQL NUMERIC.
-- Perform financial calculations on the server.
-- Use transactional database functions for critical writes.
-- Allocate invoice numbers only during successful finalization.
-- Use separate quotation and invoice numbering.
-- Use financial-year-aware invoice numbering.
-- Never reuse an issued invoice number.
-- Finalized invoices cannot be edited or deleted.
-- Preserve payment history; use reversals or adjustments to correct mistakes.
+## Financial and integrity rules
+- Monetary values must be handled carefully; server-side validation/calculation rules must be explicit before statutory/finalization features are enabled.
+- Critical writes must be idempotent and concurrency-safe.
+- Invoice numbering/finalization must only happen through approved, atomic server rules.
+- Never silently overwrite or delete financial records.
+- Finalized invoices (when/if issuance is enabled) must be immutable.
+- Issued invoice numbers must never be reused.
 - Quotations do not consume statutory invoice numbers.
+- Draft invoices are not tax invoices and must be clearly labeled as drafts.
 
-## GST model
+## GST model (domain context)
 Business registration status:
 - Regular GST
 - Composition
@@ -61,45 +59,32 @@ Supply treatment:
 - Exempt
 - Non-GST
 
-Support applicable Tax Invoices, Bills of Supply and non-GST documents.
-GST calculations and document rules require CA review before public release.
+GST calculations and document rules require CA review before public/statutory release.
 
 ## V1 boundaries
-- Internet required for saved operations.
+- Internet required for backend-synced operations.
 - No offline synchronization initially.
 - Manual payment recording only.
 - No payment gateway initially.
 - AI is introduced after the core document workflow.
-- AI only assists with descriptions, terms and reminder wording.
+- AI only assists with descriptions, terms, and reminder wording.
 - AI never calculates taxes or modifies financial records.
 
-## Design identity
-Design direction: Tactile Ledger.
-
-Visual principles:
-- Premium, minimal and professional.
-- Editorial layouts inspired by high-quality business stationery.
-- Warm paper surfaces and strong ink contrast.
-- Restrained terracotta accent.
-- Thin borders and controlled geometry.
-- Material 3 interaction patterns.
-- No unnecessary gradients, decorative animations or generic dashboard cards.
-- Indian currency formatting, GSTIN and HSN/SAC terminology.
-
-## Security
-- Row Level Security on every user-owned table.
-- Every record must be scoped to its authenticated owner.
-- Never expose Supabase service-role keys in the app.
-- Keep AI provider keys in Edge Function secrets.
-- Validate all inputs on the server.
-- Verify authentication in protected Edge Functions.
-- Use transactional RPCs for financial operations.
-- Support account deletion and data privacy requirements.
+## Security principles
+- Backend authorization is based on verified Firebase identity, not client-supplied user/account IDs.
+- Tenant ownership must be enforced on every protected resource.
+- Closed accounts cannot access protected endpoints or bootstrap/reactivate.
+- No Firebase service-account credentials or secrets in the mobile app.
+- No automatic financial-record deletion/purge for account closure.
+- Real integration tests must use isolated test databases only.
 
 ## Development rules
 - Inspect existing code before modifying it.
 - Prefer small, maintainable modules.
 - Do not introduce unnecessary dependencies.
 - Never silently change financial records.
-- Test authentication, ownership, concurrency and financial calculations.
+- Test authentication, ownership, concurrency, and financial calculations.
 - Keep documentation updated as decisions change.
+
+## Legacy/reference (historical)
+Earlier planning explored a Supabase (Auth/Postgres/RLS/RPC/Edge Functions) architecture and Neon migration options. Those notes may remain in project history/docs for reference, but they are not the active runtime architecture. Any future migration requires explicit verification and an approved plan.

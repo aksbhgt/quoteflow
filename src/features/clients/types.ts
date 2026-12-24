@@ -6,6 +6,7 @@ export type Client = {
   email: string | null;
   gstin: string | null;
   billingAddress: string | null;
+  version: number;
   createdAt: string;
   updatedAt: string;
 };

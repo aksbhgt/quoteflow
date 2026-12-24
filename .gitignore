@@ -32,6 +32,11 @@ yarn-error.*
 
 # local env files
 .env*.local
+.env
+
+# Supabase local state
+supabase/.branches/
+supabase/.temp/
 
 # typescript
 *.tsbuildinfo
@@ -41,3 +46,21 @@ example
 # generated native folders
 /ios
 /android
+
+# QuoteFlow backend secrets
+backend/.env
+backend/secrets/*.json
+
+# Python
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+venv/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Local-only reference material
+/supabase/

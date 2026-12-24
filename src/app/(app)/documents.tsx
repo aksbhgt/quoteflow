@@ -16,50 +16,69 @@ import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
  * is required before using these invoices for statutory filing.
  */
 
-import { useCallback, useMemo, useState, useEffect } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-    ActivityIndicator,
-    Alert,
-    Modal,
-    Pressable,
-    ScrollView,
-    StyleSheet,
-    Text,
-    TextInput,
-    View,
-    useColorScheme,
+  ActivityIndicator,
+  Alert,
+  Modal,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  useColorScheme,
+  View,
 } from 'react-native';
+
+import {
+  buildInvoicePdfHtml,
+  buildQuotationPdfHtml,
+  getInvoicePdfFilename,
+  getQuotationPdfFilename,
+  previewPdfHtml,
+  savePdfHtml,
+  sharePdfHtml,
+} from '@/features/documents/pdf-export';
 
 import { Colors, Fonts, MaxContentWidth, Spacing } from '@/constants/theme';
 import { getBusinessProfile } from '@/features/business-profile/business-profile-storage';
 import type { BusinessProfile } from '@/features/business-profile/types';
 import { getClients } from '@/features/clients/client-storage';
 import type { Client } from '@/features/clients/types';
-import InvoiceForm from '@/features/invoices/invoice-form';
 import {
-    convertQuotationWithBusinessProfile,
-    createInvoiceWithBusinessProfile,
-    finalizeInvoiceWithBusinessProfile,
-    InvoiceBusinessProfileRequiredError,
-    supplierSnapshotFromBusinessProfile,
-    updateInvoiceWithBusinessProfile,
+  convertQuotationWithBusinessProfile,
+  createInvoiceWithBusinessProfile,
+  finalizeInvoiceWithBusinessProfile,
+  InvoiceBusinessProfileRequiredError,
+  supplierSnapshotFromBusinessProfile,
+  updateInvoiceWithBusinessProfile,
 } from '@/features/invoices/business-profile-workflows';
 import {
-    cancelInvoice,
-    deleteInvoice,
-    getInvoices,
-    InvoiceValidationError,
+  cancelFinalizationConfirmation,
+  completeSuccessfulFinalization,
+  executeFinalizationConfirmation,
+  failFinalizationConfirmation,
+  INITIAL_FINALIZATION_CONFIRMATION_STATE,
+  openFinalizationConfirmation,
+} from '@/features/invoices/finalization-confirmation';
+import InvoiceForm from '@/features/invoices/invoice-form';
+import { InvoiceScreenLayout } from '@/features/invoices/invoice-screen-layout';
+import {
+  cancelInvoice,
+  deleteInvoice,
+  getInvoices,
+  InvoiceValidationError,
 } from '@/features/invoices/invoice-storage';
-import { firstInvoiceFormError } from '@/features/invoices/validation';
-import { INDIA_STATE_CODES } from '@/features/invoices/types';
 import type { Invoice, InvoiceFormData } from '@/features/invoices/types';
+import { INDIA_STATE_CODES } from '@/features/invoices/types';
+import { firstInvoiceFormError } from '@/features/invoices/validation';
 import { formatINR } from '@/features/quotations/formatting';
 import QuotationForm from '@/features/quotations/quotation-form';
 import {
-    createQuotation,
-    deleteQuotation,
-    getQuotations,
-    updateQuotation,
+  createQuotation,
+  deleteQuotation,
+  getQuotations,
+  updateQuotation,
 } from '@/features/quotations/quotation-storage';
 import type { Quotation, QuotationFormData, QuotationItem } from '@/features/quotations/types';
 
@@ -113,6 +132,45 @@ export default function DocumentsScreen() {
   const scheme = useColorScheme();
   const theme = Colors[scheme === 'dark' ? 'dark' : 'light'];
 
+  const [pdfBusy, setPdfBusy] = useState<'preview' | 'share' | 'save' | null>(null);
+
+  const runPdfAction = async (
+    action: 'preview' | 'share' | 'save',
+    html: string,
+    filename: string
+  ) => {
+    if (pdfBusy) return;
+    try {
+      setPdfBusy(action);
+      if (action === 'preview') {
+        await previewPdfHtml(html);
+      } else if (action === 'share') {
+        await sharePdfHtml(html, filename);
+      } else {
+        await savePdfHtml(html, filename);
+        Alert.alert('PDF saved', 'The PDF was saved successfully.');
+      }
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Unable to complete PDF action.';
+      if (/cancel/i.test(message)) return;
+      Alert.alert('PDF action failed', message);
+    } finally {
+      setPdfBusy(null);
+    }
+  };
+
+  const handleQuotationPdf = async (action: 'preview' | 'share' | 'save') => {
+    if (!selectedQuotation) return;
+    const html = buildQuotationPdfHtml(selectedQuotation, businessProfile);
+    await runPdfAction(action, html, getQuotationPdfFilename(selectedQuotation));
+  };
+
+  const handleInvoicePdf = async (action: 'preview' | 'share' | 'save') => {
+    if (!selectedInvoice) return;
+    const html = buildInvoicePdfHtml(selectedInvoice);
+    await runPdfAction(action, html, getInvoicePdfFilename(selectedInvoice));
+  };
+
   // Tab state
   const activeTab: DocTab = params.tab === 'invoices' ? 'invoices' : 'quotations';
 
@@ -141,6 +199,16 @@ export default function DocumentsScreen() {
   const [convertPickerVisible, setConvertPickerVisible] = useState(false);
   const [conversionQuotation, setConversionQuotation] = useState<Quotation | null>(null);
   const [placeOfSupplyPickerVisible, setPlaceOfSupplyPickerVisible] = useState(false);
+  const [finalizationConfirmation, setFinalizationConfirmation] = useState(
+    INITIAL_FINALIZATION_CONFIRMATION_STATE
+  );
+  const finalizationInFlight = useRef(false);
+  const [invoiceDeleteConfirmation, setInvoiceDeleteConfirmation] = useState<{
+    visible: boolean;
+    submitting: boolean;
+    error: string | null;
+  }>({ visible: false, submitting: false, error: null });
+  const invoiceDeleteInFlight = useRef(false);
   const profileAvailable =
     businessProfile !== null && !profileLoading && !profileError;
 
@@ -157,8 +225,10 @@ export default function DocumentsScreen() {
       setQuotations(qs);
       setInvoices(invs);
       setClients(cs);
+      return true;
     } catch {
       setLoadError('Could not load data. Tap to retry.');
+      return false;
     } finally {
       setLoading(false);
     }
@@ -245,12 +315,13 @@ export default function DocumentsScreen() {
     try {
       setSaving(true);
       const clientSnapshot = buildClientSnapshot(data.clientId, clients);
-      await updateQuotation(selectedQuotation.id, data, clientSnapshot);
+      await updateQuotation(selectedQuotation.id, data, clientSnapshot, selectedQuotation.version);
       await loadAll();
       setSelectedQuotation(null);
       setQuotationMode('list');
-    } catch {
-      Alert.alert('Error', 'Could not update this quotation. Please try again.');
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Could not update this quotation. Please try again.';
+      Alert.alert('Error', message);
     } finally {
       setSaving(false);
     }
@@ -268,12 +339,13 @@ export default function DocumentsScreen() {
           style: 'destructive',
           onPress: async () => {
             try {
-              await deleteQuotation(selectedQuotation.id);
+              await deleteQuotation(selectedQuotation.id, selectedQuotation.version);
               await loadAll();
               setSelectedQuotation(null);
               setQuotationMode('list');
-            } catch {
-              Alert.alert('Error', 'Could not delete this quotation.');
+            } catch (error) {
+              const message = error instanceof Error ? error.message : 'Could not delete this quotation.';
+              Alert.alert('Error', message);
             }
           },
         },
@@ -329,58 +401,90 @@ export default function DocumentsScreen() {
 
   function handleDeleteInvoice() {
     if (!selectedInvoice) return;
-    Alert.alert(
-      'Delete draft?',
-      'This draft invoice will be permanently deleted.',
-      [
-        { text: 'Cancel', style: 'cancel' },
-        {
-          text: 'Delete',
-          style: 'destructive',
-          onPress: async () => {
-            try {
-              await deleteInvoice(selectedInvoice.id);
-              await loadAll();
-              setSelectedInvoice(null);
-              setInvoiceMode('list');
-            } catch {
-              Alert.alert('Error', 'Could not delete this invoice.');
-            }
-          },
-        },
-      ]
-    );
+    setInvoiceDeleteConfirmation({ visible: true, submitting: false, error: null });
+  }
+
+  function cancelDeleteInvoice() {
+    if (invoiceDeleteInFlight.current) return;
+    setInvoiceDeleteConfirmation({ visible: false, submitting: false, error: null });
+  }
+
+  async function confirmDeleteInvoice() {
+    if (!selectedInvoice || invoiceDeleteInFlight.current) return;
+    invoiceDeleteInFlight.current = true;
+    setInvoiceDeleteConfirmation((prev) => ({ ...prev, submitting: true, error: null }));
+    try {
+      await deleteInvoice(selectedInvoice.id);
+      await loadAll();
+      setInvoiceDeleteConfirmation({ visible: false, submitting: false, error: null });
+      setSelectedInvoice(null);
+      setInvoiceMode('list');
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Could not delete this invoice.';
+      setInvoiceDeleteConfirmation((prev) => ({ ...prev, submitting: false, error: message }));
+    } finally {
+      invoiceDeleteInFlight.current = false;
+    }
   }
 
   function handleFinalizeInvoice() {
     if (!selectedInvoice || !profileAvailable || saving) return;
-    Alert.alert(
-      'Finalize invoice?',
-      'A statutory invoice number will be allocated. This action cannot be undone — the invoice will become immutable.\n\n⚠ Local numbering only. Not safe for statutory GST filing in multi-device environments. CA review required.',
-      [
-        { text: 'Cancel', style: 'cancel' },
-        {
-          text: 'Finalize',
-          onPress: async () => {
-            try {
-              const finalized = await finalizeInvoiceWithBusinessProfile(
-                selectedInvoice.id
-              );
-              await loadAll();
-              setSelectedInvoice(finalized);
-            } catch (error) {
-              Alert.alert(
-                'Could not finalize invoice',
-                error instanceof InvoiceValidationError
-                  ? firstInvoiceFormError(error.fieldErrors) ?? error.message
-                  : error instanceof Error
-                    ? error.message
-                    : 'Please try again.'
-              );
-            }
-          },
+    setFinalizationConfirmation(openFinalizationConfirmation());
+  }
+
+  async function confirmFinalizeInvoice() {
+    if (!selectedInvoice || finalizationInFlight.current) return;
+
+    finalizationInFlight.current = true;
+    try {
+      const execution = await executeFinalizationConfirmation(
+        finalizationConfirmation,
+        () => finalizeInvoiceWithBusinessProfile(selectedInvoice.id),
+        (started) => {
+          setFinalizationConfirmation(started);
+          setSaving(true);
         },
-      ]
+        (error) =>
+          error instanceof InvoiceValidationError
+            ? firstInvoiceFormError(error.fieldErrors) ?? error.message
+            : error instanceof Error
+              ? error.message
+              : 'Please try again.'
+      );
+      if (!execution.started) return;
+
+      if (execution.value) {
+        const completion = completeSuccessfulFinalization(
+          execution.value,
+          async () => loadAll()
+        );
+        setSelectedInvoice(execution.value);
+        setFinalizationConfirmation(INITIAL_FINALIZATION_CONFIRMATION_STATE);
+        const completed = await completion;
+        if (completed.refreshFailed) {
+          setLoadError(
+            'Invoice finalized successfully, but could not refresh the document list.'
+          );
+        }
+      } else {
+        setFinalizationConfirmation(
+          failFinalizationConfirmation(
+            execution.state,
+            `Could not finalize invoice: ${
+              execution.state.error ?? 'Please try again.'
+            }`
+          )
+        );
+      }
+    } finally {
+      finalizationInFlight.current = false;
+      setSaving(false);
+    }
+  }
+
+  function cancelFinalizeInvoice() {
+    setFinalizationConfirmation(
+      cancelFinalizationConfirmation(finalizationConfirmation)
     );
   }
 
@@ -601,24 +705,51 @@ export default function DocumentsScreen() {
               </DetailCard>
             ) : null}
 
-            {selectedQuotation.status === 'draft' ? (
-              <View style={styles.detailActions}>
+            <View style={styles.detailActions}>
+              <Text style={{ fontSize: 12, fontWeight: '600', marginBottom: 8, color: theme.textSecondary }}>PDF</Text>
+              <View style={{ flexDirection: 'row', gap: 8 }}>
                 <Pressable
-                  onPress={() => setQuotationMode('edit')}
-                  style={[styles.actionBtn, { backgroundColor: theme.accent }]}
+                  disabled={pdfBusy !== null}
+                  onPress={() => void handleQuotationPdf('preview')}
+                  style={[styles.actionBtn, { flex: 1, backgroundColor: theme.accent, opacity: pdfBusy ? 0.7 : 1 }]}
                 >
-                  <Text style={styles.actionBtnTextPrimary}>Edit quotation</Text>
+                  <Text style={styles.actionBtnTextPrimary}>{pdfBusy === 'preview' ? 'Working…' : 'Preview'}</Text>
                 </Pressable>
                 <Pressable
-                  onPress={handleDeleteQuotation}
-                  style={[styles.actionBtn, { borderWidth: 1, borderColor: theme.accent }]}
+                  disabled={pdfBusy !== null}
+                  onPress={() => void handleQuotationPdf('share')}
+                  style={[styles.actionBtn, { flex: 1, borderWidth: 1, borderColor: theme.accent, opacity: pdfBusy ? 0.7 : 1 }]}
                 >
-                  <Text style={[styles.actionBtnTextOutline, { color: theme.accent }]}>
-                    Delete draft
-                  </Text>
+                  <Text style={[styles.actionBtnTextOutline, { color: theme.accent }]}>{pdfBusy === 'share' ? 'Working…' : 'Share'}</Text>
+                </Pressable>
+                <Pressable
+                  disabled={pdfBusy !== null}
+                  onPress={() => void handleQuotationPdf('save')}
+                  style={[styles.actionBtn, { flex: 1, borderWidth: 1, borderColor: theme.accent, opacity: pdfBusy ? 0.7 : 1 }]}
+                >
+                  <Text style={[styles.actionBtnTextOutline, { color: theme.accent }]}>{pdfBusy === 'save' ? 'Working…' : 'Save'}</Text>
                 </Pressable>
               </View>
-            ) : null}
+
+              {selectedQuotation.status === 'draft' ? (
+                <>
+                  <Pressable
+                    onPress={() => setQuotationMode('edit')}
+                    style={[styles.actionBtn, { backgroundColor: theme.accent }]}
+                  >
+                    <Text style={styles.actionBtnTextPrimary}>Edit quotation</Text>
+                  </Pressable>
+                  <Pressable
+                    onPress={handleDeleteQuotation}
+                    style={[styles.actionBtn, { borderWidth: 1, borderColor: theme.accent }]}
+                  >
+                    <Text style={[styles.actionBtnTextOutline, { color: theme.accent }]}>
+                      Delete draft
+                    </Text>
+                  </Pressable>
+                </>
+              ) : null}
+            </View>
           </ScrollView>
         </View>
       );
@@ -807,7 +938,17 @@ export default function DocumentsScreen() {
     const summary = inv.taxSummary;
 
     return (
-      <View style={screenStyle}>
+      <InvoiceScreenLayout
+        style={screenStyle}
+        theme={theme}
+        finalizationConfirmation={finalizationConfirmation}
+        saving={saving}
+        onCancelFinalization={cancelFinalizeInvoice}
+        onConfirmFinalization={() => void confirmFinalizeInvoice()}
+        deleteConfirmation={invoiceDeleteConfirmation}
+        onCancelDelete={cancelDeleteInvoice}
+        onConfirmDelete={() => void confirmDeleteInvoice()}
+      >
         <ScrollView contentContainerStyle={styles.content}>
           <Pressable onPress={goBackInvoice} hitSlop={8}>
             <Text style={[styles.backLink, { color: theme.accent }]}>← Invoices</Text>
@@ -967,6 +1108,18 @@ export default function DocumentsScreen() {
 
           {/* Actions */}
           <View style={styles.detailActions}>
+            <Text style={{ fontSize: 12, fontWeight: '600', marginBottom: 8, color: theme.textSecondary }}>PDF (draft preview)</Text>
+            <View style={{ flexDirection: 'row', gap: 8 }}>
+              <Pressable disabled={pdfBusy !== null} onPress={() => void handleInvoicePdf('preview')} style={[styles.actionBtn, { flex: 1, backgroundColor: theme.accent, opacity: pdfBusy ? 0.7 : 1 }]}>
+                <Text style={styles.actionBtnTextPrimary}>{pdfBusy === 'preview' ? 'Working…' : 'Preview'}</Text>
+              </Pressable>
+              <Pressable disabled={pdfBusy !== null} onPress={() => void handleInvoicePdf('share')} style={[styles.actionBtn, { flex: 1, borderWidth: 1, borderColor: theme.accent, opacity: pdfBusy ? 0.7 : 1 }]}>
+                <Text style={[styles.actionBtnTextOutline, { color: theme.accent }]}>{pdfBusy === 'share' ? 'Working…' : 'Share'}</Text>
+              </Pressable>
+              <Pressable disabled={pdfBusy !== null} onPress={() => void handleInvoicePdf('save')} style={[styles.actionBtn, { flex: 1, borderWidth: 1, borderColor: theme.accent, opacity: pdfBusy ? 0.7 : 1 }]}>
+                <Text style={[styles.actionBtnTextOutline, { color: theme.accent }]}>{pdfBusy === 'save' ? 'Working…' : 'Save'}</Text>
+              </Pressable>
+            </View>
             {isDraft ? (
               <>
                 {profileAvailable ? (
@@ -1007,14 +1160,24 @@ export default function DocumentsScreen() {
             ) : null}
           </View>
         </ScrollView>
-      </View>
+      </InvoiceScreenLayout>
     );
   }
 
   // ── Invoice list ──────────────────────────────────────────────────────────
 
   return (
-    <View style={screenStyle}>
+    <InvoiceScreenLayout
+      style={screenStyle}
+      theme={theme}
+      finalizationConfirmation={finalizationConfirmation}
+      saving={saving}
+      onCancelFinalization={cancelFinalizeInvoice}
+      onConfirmFinalization={() => void confirmFinalizeInvoice()}
+      deleteConfirmation={invoiceDeleteConfirmation}
+      onCancelDelete={cancelDeleteInvoice}
+      onConfirmDelete={() => void confirmDeleteInvoice()}
+    >
       <ScrollView
         keyboardShouldPersistTaps="handled"
         contentContainerStyle={styles.content}
@@ -1229,7 +1392,7 @@ export default function DocumentsScreen() {
           </ScrollView>
         </View>
       </Modal>
-    </View>
+    </InvoiceScreenLayout>
   );
 }
 

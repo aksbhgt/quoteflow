@@ -17,6 +17,7 @@ import ClientForm from '@/features/clients/client-form';
 import {
     createClient,
     deleteClient,
+    getClientApiErrorMessage,
     getClients,
     updateClient,
 } from '@/features/clients/client-storage';
@@ -86,12 +87,12 @@ export default function ClientsScreen() {
 
     try {
       setSaving(true);
-      await updateClient(selectedClient.id, data);
+      const updated = await updateClient(selectedClient.id, data, selectedClient.version);
       await loadClients();
-      setSelectedClient(null);
-      setMode('list');
-    } catch {
-      Alert.alert('Error', 'Could not update this client. Please try again.');
+      setSelectedClient(updated);
+      setMode('details');
+    } catch (error) {
+      Alert.alert('Error', getClientApiErrorMessage(error, 'Could not update this client. Please try again.'));
     } finally {
       setSaving(false);
     }
@@ -110,12 +111,12 @@ export default function ClientsScreen() {
           style: 'destructive',
           onPress: async () => {
             try {
-              await deleteClient(selectedClient.id);
+              await deleteClient(selectedClient.id, selectedClient.version);
               await loadClients();
               setSelectedClient(null);
               setMode('list');
-            } catch {
-              Alert.alert('Error', 'Could not delete this client.');
+            } catch (error) {
+              Alert.alert('Error', getClientApiErrorMessage(error, 'Could not delete this client.'));
             }
           },
         },

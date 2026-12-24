@@ -11,6 +11,10 @@ import {
   validateBusinessProfileForm,
 } from './validation';
 import { stateCodeFromGSTIN } from '../invoices/validation';
+import {
+  accountStorageKey,
+  getAccountStoragePrefix,
+} from '../auth/account-storage';
 
 const BUSINESS_PROFILE_KEY = '@quoteflow/business_profile';
 const REGISTRATION_STATUSES = new Set<GSTRegistrationStatus>([
@@ -94,8 +98,12 @@ function formDataFromStoredValue(value: unknown): BusinessProfileFormData {
   };
 }
 
-async function readStoredBusinessProfile(): Promise<BusinessProfile | null> {
-  const stored = await AsyncStorage.getItem(BUSINESS_PROFILE_KEY);
+async function readStoredBusinessProfile(
+  storagePrefix: string
+): Promise<BusinessProfile | null> {
+  const stored = await AsyncStorage.getItem(
+    accountStorageKey(storagePrefix, BUSINESS_PROFILE_KEY)
+  );
   if (stored === null) return null;
 
   let parsed: unknown;
@@ -121,29 +129,50 @@ async function readStoredBusinessProfile(): Promise<BusinessProfile | null> {
 }
 
 export async function getBusinessProfile(): Promise<BusinessProfile | null> {
-  return readStoredBusinessProfile();
+  const storagePrefix = await getAccountStoragePrefix();
+  return readStoredBusinessProfile(storagePrefix);
 }
 
 export async function saveBusinessProfile(
   data: BusinessProfileFormData
 ): Promise<BusinessProfile> {
   const profile = profileFromFormData(data);
+  const storagePrefix = await getAccountStoragePrefix();
 
   // Validate existing storage before allowing an upsert to avoid replacing corruption.
-  await readStoredBusinessProfile();
-  await AsyncStorage.setItem(BUSINESS_PROFILE_KEY, JSON.stringify(profile));
+  await readStoredBusinessProfile(storagePrefix);
+  await AsyncStorage.setItem(
+    accountStorageKey(storagePrefix, BUSINESS_PROFILE_KEY),
+    JSON.stringify(profile)
+  );
 
+  return profile;
+}
+
+export async function cacheBusinessProfile(
+  data: BusinessProfileFormData
+): Promise<BusinessProfile> {
+  const profile = profileFromFormData(data);
+  const storagePrefix = await getAccountStoragePrefix();
+  await AsyncStorage.setItem(
+    accountStorageKey(storagePrefix, BUSINESS_PROFILE_KEY),
+    JSON.stringify(profile)
+  );
   return profile;
 }
 
 export async function updateBusinessProfile(
   data: BusinessProfileFormData
 ): Promise<BusinessProfile> {
-  const existing = await readStoredBusinessProfile();
+  const storagePrefix = await getAccountStoragePrefix();
+  const existing = await readStoredBusinessProfile(storagePrefix);
   if (!existing) throw new BusinessProfileNotFoundError();
 
   const profile = profileFromFormData(data);
-  await AsyncStorage.setItem(BUSINESS_PROFILE_KEY, JSON.stringify(profile));
+  await AsyncStorage.setItem(
+    accountStorageKey(storagePrefix, BUSINESS_PROFILE_KEY),
+    JSON.stringify(profile)
+  );
 
   return profile;
 }
