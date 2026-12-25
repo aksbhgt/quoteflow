@@ -80,4 +80,7 @@ const styles = StyleSheet.create({
     fontSize: 13,
     marginBottom: Spacing.two,
   },
+  installCardWrap: {
+    marginBottom: Spacing.two,
+  },
 });

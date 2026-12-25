@@ -4,6 +4,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { Colors, Fonts, Spacing } from '@/constants/theme';
 import LegacyDataRecoveryPanel from '@/features/legacy-data-recovery/legacy-data-recovery-panel';
+import { InstallPwaCard } from '@/features/pwa/install-pwa-card';
 
 import { useAuth } from './auth-context';
 
@@ -86,6 +87,10 @@ export default function SignInScreen() {
         <Text style={[styles.description, { color: theme.textSecondary }]}>
           Sign in to access your business workspace.
         </Text>
+
+        <View style={styles.installCardWrap}>
+          <InstallPwaCard theme={theme} />
+        </View>
 
         <Text style={[styles.label, { color: theme.text }]}>Email</Text>
         <TextInput
@@ -277,5 +282,8 @@ const styles = StyleSheet.create({
     fontSize: 14,
     fontWeight: '600',
     textAlign: 'center',
+  },
+  installCardWrap: {
+    marginTop: Spacing.two,
   },
 });
