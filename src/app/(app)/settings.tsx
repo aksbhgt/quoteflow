@@ -5,6 +5,7 @@ import { Colors, Fonts, Spacing } from '@/constants/theme';
 import { useAuth } from '@/features/auth/auth-context';
 import BusinessProfileScreen from '@/features/business-profile/business-profile-screen';
 import LegacyDataRecoveryPanel from '@/features/legacy-data-recovery/legacy-data-recovery-panel';
+import { InstallPwaCard } from '@/features/pwa/install-pwa-card';
 
 export default function SettingsScreen() {
   const scheme = useColorScheme();
@@ -34,6 +35,9 @@ export default function SettingsScreen() {
       <BusinessProfileScreen />
       <View style={[styles.footer, { borderTopColor: theme.border }]}>
         <LegacyDataRecoveryPanel />
+        <View style={styles.installCardWrap}>
+          <InstallPwaCard theme={theme} />
+        </View>
         {error ? (
           <Text accessibilityRole="alert" style={[styles.error, { color: theme.accent }]}>
             {error}

@@ -27,6 +27,10 @@ export function isIosSafari(userAgent: string, platform = '', maxTouchPoints = 0
   return isSafari;
 }
 
+export function isAndroidMobile(userAgent: string): boolean {
+  return /Android/i.test(userAgent || '');
+}
+
 export function isStandaloneMode(win?: Window): boolean {
   if (!win) return false;
   const nav = win.navigator as Navigator & { standalone?: boolean };
@@ -78,13 +82,22 @@ export function usePwaInstall() {
   }, []);
 
   const nav = getNavigator();
+  const userAgent = nav?.userAgent || '';
   const iosSafari = useMemo(() => {
     if (Platform.OS !== 'web' || !nav) return false;
-    return isIosSafari(nav.userAgent || '', (nav as Navigator & { platform?: string }).platform || '', nav.maxTouchPoints || 0);
-  }, [nav]);
+    return isIosSafari(userAgent, (nav as Navigator & { platform?: string }).platform || '', nav.maxTouchPoints || 0);
+  }, [nav, userAgent]);
+
+  const androidMobile = useMemo(() => {
+    if (Platform.OS !== 'web') return false;
+    return isAndroidMobile(userAgent);
+  }, [userAgent]);
 
   const canPrompt = !!deferredPrompt && !installed && !dismissed;
   const showIosInstructions = iosSafari && !installed;
+  // Android Chrome may not always fire beforeinstallprompt (e.g. criteria not met yet).
+  // Show a helpful manual fallback instead of a nonfunctional button.
+  const showAndroidFallback = androidMobile && !installed && !canPrompt && !iosSafari;
 
   const promptInstall = useCallback(async (): Promise<InstallOutcome> => {
     if (!deferredPrompt) return 'unavailable';
@@ -111,6 +124,7 @@ export function usePwaInstall() {
     installed,
     canPrompt,
     showIosInstructions,
+    showAndroidFallback,
     installing,
     promptInstall,
   };

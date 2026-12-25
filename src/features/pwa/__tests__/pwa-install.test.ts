@@ -1,4 +1,5 @@
-import { isIosSafari, isStandaloneMode } from '../use-pwa-install';
+import { getPwaInstallUiState } from '../pwa-install-state';
+import { isAndroidMobile, isIosSafari, isStandaloneMode } from '../use-pwa-install';
 
 describe('PWA install helpers', () => {
   it('detects iOS Safari user agents', () => {
@@ -26,6 +27,15 @@ describe('PWA install helpers', () => {
     ).toBe(false);
   });
 
+  it('detects Android mobile browsers for manual install fallback', () => {
+    expect(
+      isAndroidMobile(
+        'Mozilla/5.0 (Linux; Android 16; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/139.0.0.0 Mobile Safari/537.36'
+      )
+    ).toBe(true);
+    expect(isAndroidMobile('Mozilla/5.0 (X11; Linux x86_64) Chrome/139.0.0.0 Safari/537.36')).toBe(false);
+  });
+
   it('detects standalone display mode', () => {
     const win = {
       navigator: { standalone: false },
@@ -44,5 +54,65 @@ describe('PWA install helpers', () => {
       matchMedia: () => ({ matches: false }),
     } as unknown as Window;
     expect(isStandaloneMode(browser)).toBe(false);
+  });
+});
+
+describe('PWA install card visibility/state', () => {
+  it('shows native prompt only when install prompt is available', () => {
+    expect(
+      getPwaInstallUiState({
+        isSupportedPlatform: true,
+        installed: false,
+        canPrompt: true,
+        showIosInstructions: false,
+        showAndroidFallback: false,
+      })
+    ).toBe('native-prompt');
+  });
+
+  it('shows Android fallback instructions when native prompt is unavailable', () => {
+    expect(
+      getPwaInstallUiState({
+        isSupportedPlatform: true,
+        installed: false,
+        canPrompt: false,
+        showIosInstructions: false,
+        showAndroidFallback: true,
+      })
+    ).toBe('android-fallback');
+  });
+
+  it('shows installed state and hides install actions when already installed', () => {
+    expect(
+      getPwaInstallUiState({
+        isSupportedPlatform: true,
+        installed: true,
+        canPrompt: false,
+        showIosInstructions: false,
+        showAndroidFallback: false,
+      })
+    ).toBe('installed');
+  });
+
+  it('hides on unsupported platforms or when no supported install path exists', () => {
+    expect(
+      getPwaInstallUiState({
+        isSupportedPlatform: false,
+        installed: false,
+        canPrompt: false,
+        showIosInstructions: true,
+        showAndroidFallback: true,
+      })
+    ).toBe('hidden');
+
+    expect(
+      getPwaInstallUiState({
+        isSupportedPlatform: true,
+        installed: false,
+        canPrompt: false,
+        showIosInstructions: false,
+        showAndroidFallback: false,
+      })
+    ).toBe('hidden');
   });
 });
