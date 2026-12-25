@@ -43,8 +43,8 @@ export default function SettingsScreen() {
           accessibilityRole="button"
           disabled={busy}
           onPress={() => void handleSignOut()}
-          style={[styles.button, { borderColor: theme.border }]}>
-          <Text style={[styles.buttonText, { color: theme.text }]}>
+          style={[styles.button, { borderColor: theme.outline, backgroundColor: theme.backgroundElement }]}>
+          <Text style={[styles.buttonText, { color: theme.accent }]}>
             {busy ? 'Signing out...' : 'Sign out'}
           </Text>
         </Pressable>
@@ -66,7 +66,7 @@ const styles = StyleSheet.create({
   button: {
     minHeight: 44,
     borderWidth: 1,
-    borderRadius: 6,
+    borderRadius: 10,
     alignItems: 'center',
     justifyContent: 'center',
   },

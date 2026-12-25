@@ -1,6 +1,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { FirebaseApp, getApp, getApps, initializeApp } from 'firebase/app';
 import * as FirebaseAuth from 'firebase/auth';
+import type { Auth as FirebaseAuthType } from 'firebase/auth';
 import { Platform } from 'react-native';
 
 type FirebasePublicConfig = {
@@ -21,9 +22,16 @@ export class FirebaseConfigurationError extends Error {
   }
 }
 
-type Auth = FirebaseAuth.Auth;
+type Auth = FirebaseAuthType;
 
-const { getAuth, initializeAuth } = FirebaseAuth;
+const { getAuth, initializeAuth } = FirebaseAuth as unknown as {
+  getAuth: typeof import('firebase/auth').getAuth;
+  initializeAuth: typeof import('firebase/auth').initializeAuth;
+};
+const { browserLocalPersistence, inMemoryPersistence } = FirebaseAuth as unknown as {
+  browserLocalPersistence?: import('firebase/auth').Persistence;
+  inMemoryPersistence?: import('firebase/auth').Persistence;
+};
 const getReactNativePersistence = (
   FirebaseAuth as unknown as {
     getReactNativePersistence: (
@@ -58,6 +66,15 @@ function readFirebaseConfig(): FirebasePublicConfig {
   };
 }
 
+function isAlreadyInitializedError(error: unknown): boolean {
+  return (
+    typeof error === 'object' &&
+    error !== null &&
+    'code' in error &&
+    (error as { code?: string }).code === 'auth/already-initialized'
+  );
+}
+
 export function getFirebaseApp(): FirebaseApp {
   if (firebaseApp) return firebaseApp;
 
@@ -71,8 +88,30 @@ export function getFirebaseAuth(): Auth {
 
   const app = getFirebaseApp();
   if (Platform.OS === 'web') {
-    // Browser persistence is the Firebase web default.
-    firebaseAuth = getAuth(app);
+    try {
+      firebaseAuth = browserLocalPersistence
+        ? initializeAuth(app, { persistence: browserLocalPersistence })
+        : initializeAuth(app);
+    } catch (error) {
+      if (isAlreadyInitializedError(error)) {
+        firebaseAuth = getAuth(app);
+        return firebaseAuth;
+      }
+
+      // Restricted browser storage (private mode / blocked storage) can prevent
+      // persistent auth initialization. Fall back gracefully so auth still works.
+      try {
+        firebaseAuth = inMemoryPersistence
+          ? initializeAuth(app, { persistence: inMemoryPersistence })
+          : getAuth(app);
+      } catch (fallbackError) {
+        if (isAlreadyInitializedError(fallbackError)) {
+          firebaseAuth = getAuth(app);
+          return firebaseAuth;
+        }
+        firebaseAuth = getAuth(app);
+      }
+    }
     return firebaseAuth;
   }
 

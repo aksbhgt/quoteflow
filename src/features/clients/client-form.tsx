@@ -150,7 +150,7 @@ export default function ClientForm({
                 value={form[field.key]}
                 onChangeText={(value) => updateField(field.key, value)}
                 placeholder={field.placeholder}
-                placeholderTextColor={theme.muted}
+                placeholderTextColor={theme.placeholder}
                 keyboardType={field.keyboardType ?? 'default'}
                 autoCapitalize={field.autoCapitalize ?? 'sentences'}
                 autoCorrect={field.key !== 'email' && field.key !== 'gstin'}
@@ -183,9 +183,9 @@ export default function ClientForm({
               style={[
                 styles.button,
                 styles.cancelButton,
-                { borderColor: theme.border },
+                { borderColor: theme.outline, backgroundColor: theme.backgroundElement },
               ]}>
-              <Text style={[styles.cancelText, { color: theme.text }]}>
+              <Text style={[styles.cancelText, { color: theme.accent }]}>
                 Cancel
               </Text>
             </Pressable>
@@ -236,7 +236,7 @@ const styles = StyleSheet.create({
   input: {
     minHeight: 48,
     borderWidth: 1,
-    borderRadius: 6,
+    borderRadius: 10,
     paddingHorizontal: Spacing.three,
     paddingVertical: Spacing.two,
     fontFamily: Fonts.sans,
@@ -260,7 +260,7 @@ const styles = StyleSheet.create({
   button: {
     flex: 1,
     minHeight: 48,
-    borderRadius: 6,
+    borderRadius: 10,
     alignItems: 'center',
     justifyContent: 'center',
     paddingHorizontal: Spacing.three,

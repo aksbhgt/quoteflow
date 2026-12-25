@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#004B40" />
+    <title>QuoteFlow — Offline</title>
+    <style>
+      :root { color-scheme: light; }
+      body { margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; background: #F1F1F1; color: #101828; }
+      .wrap { min-height: 100vh; display: flex; align-items: center; justify-content: center; padding: 24px; box-sizing: border-box; }
+      .card { max-width: 460px; width: 100%; background: #fff; border: 1px solid #B9D8C0; border-radius: 20px; padding: 28px; box-shadow: 0 8px 24px rgba(16,24,40,.04); }
+      .brand { font-size: 22px; font-weight: 700; margin: 0 0 12px; }
+      h1 { font-size: 24px; line-height: 1.2; margin: 0 0 10px; }
+      p { margin: 0 0 12px; line-height: 1.5; color: #475467; }
+      .hint { font-size: 14px; color: #667085; margin-bottom: 0; }
+      .btn { display: inline-block; margin-top: 18px; background: #004B40; color: #fff; text-decoration: none; padding: 12px 16px; border-radius: 10px; font-weight: 600; }
+    </style>
+  </head>
+  <body>
+    <div class="wrap">
+      <main class="card" role="main" aria-labelledby="title">
+        <p class="brand">quoteflow.</p>
+        <h1 id="title">You're offline</h1>
+        <p>QuoteFlow needs an internet connection to load your account and business data.</p>
+        <p class="hint">Check your connection, then try again. Your signed-in session will be restored when you're back online.</p>
+        <a class="btn" href="/">Try again</a>
+      </main>
+    </div>
+  </body>
+</html>

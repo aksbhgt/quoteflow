@@ -310,7 +310,7 @@ export default function InvoiceForm({
                   style={[
                     styles.statePickerText,
                     {
-                      color: form.placeOfSupply ? theme.text : theme.muted,
+                      color: form.placeOfSupply ? theme.text : theme.placeholder,
                     },
                   ]}
                 >
@@ -455,7 +455,7 @@ export default function InvoiceForm({
                           >
                             {item.description || '—'}
                           </Text>
-                          <Text style={[styles.itemAmt, { color: theme.text }]}>
+                          <Text style={[styles.itemAmt, { color: theme.money }]}>
                             {formatINR(
                               (Number(item.quantity) || 0) *
                                 (Number(item.unitRate) || 0) *
@@ -464,7 +464,7 @@ export default function InvoiceForm({
                           </Text>
                         </View>
                         <Text style={[styles.itemMeta, { color: theme.textSecondary }]}>
-                          {item.quantity} × {formatINR(Number(item.unitRate) || 0)}
+                          {item.quantity} × <Text style={{ color: theme.money }}>{formatINR(Number(item.unitRate) || 0)}</Text>
                           {Number(item.discountPercent) > 0
                             ? ` − ${item.discountPercent}%`
                             : ''}
@@ -498,10 +498,10 @@ export default function InvoiceForm({
                 onPress={openAddItem}
                 style={[
                   styles.addItemBtn,
-                  { borderColor: errors.itemList ? theme.accent : theme.border },
+                  { borderColor: errors.itemList ? theme.accent : theme.outline, backgroundColor: theme.backgroundElement },
                 ]}
               >
-                <Text style={[styles.addItemText, { color: theme.accent }]}>
+                <Text style={[styles.addItemText, { color: theme.money }]}>
                   + Add line item
                 </Text>
               </Pressable>
@@ -567,7 +567,7 @@ export default function InvoiceForm({
                 value={form.notes}
                 onChangeText={(v) => updateField('notes', v)}
                 placeholder="Payment instructions, remarks…"
-                placeholderTextColor={theme.muted}
+                placeholderTextColor={theme.placeholder}
                 autoCapitalize="sentences"
                 multiline
                 textAlignVertical="top"
@@ -596,7 +596,7 @@ export default function InvoiceForm({
                 value={form.terms}
                 onChangeText={(v) => updateField('terms', v)}
                 placeholder="Late payment policy, warranty, delivery terms…"
-                placeholderTextColor={theme.muted}
+                placeholderTextColor={theme.placeholder}
                 autoCapitalize="sentences"
                 multiline
                 textAlignVertical="top"
@@ -617,9 +617,9 @@ export default function InvoiceForm({
             <View style={styles.formActions}>
               <Pressable
                 onPress={onCancel}
-                style={[styles.formBtn, styles.cancelFormBtn, { borderColor: theme.border }]}
+                style={[styles.formBtn, styles.cancelFormBtn, { borderColor: theme.outline, backgroundColor: theme.backgroundElement }]}
               >
-                <Text style={[styles.cancelFormText, { color: theme.text }]}>
+                <Text style={[styles.cancelFormText, { color: theme.accent }]}>
                   Cancel
                 </Text>
               </Pressable>
@@ -753,7 +753,7 @@ function SummaryRow({
       <Text style={[styles.summaryLabel, { color: theme.text }, bold && styles.summaryBold]}>
         {label}
       </Text>
-      <Text style={[styles.summaryValue, { color: theme.text }, bold && styles.summaryBold]}>
+      <Text style={[styles.summaryValue, { color: theme.money }, bold && styles.summaryBold]}>
         {value}
       </Text>
     </View>
@@ -814,7 +814,7 @@ const styles = StyleSheet.create({
   input: {
     minHeight: 48,
     borderWidth: 1,
-    borderRadius: 6,
+    borderRadius: 10,
     paddingHorizontal: Spacing.three,
     paddingVertical: Spacing.two,
     fontFamily: Fonts.sans,
@@ -923,7 +923,7 @@ const styles = StyleSheet.create({
   },
   itemCard: {
     borderWidth: 1,
-    borderRadius: 8,
+    borderRadius: 14,
     padding: Spacing.three,
   },
   itemCardTop: {
@@ -962,7 +962,7 @@ const styles = StyleSheet.create({
     minHeight: 48,
     borderWidth: 1,
     borderStyle: 'dashed',
-    borderRadius: 6,
+    borderRadius: 10,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -973,7 +973,7 @@ const styles = StyleSheet.create({
   },
   summaryCard: {
     borderWidth: 1,
-    borderRadius: 8,
+    borderRadius: 16,
     padding: Spacing.three,
     marginBottom: Spacing.four,
   },
@@ -1013,7 +1013,7 @@ const styles = StyleSheet.create({
   formBtn: {
     flex: 1,
     minHeight: 48,
-    borderRadius: 6,
+    borderRadius: 10,
     alignItems: 'center',
     justifyContent: 'center',
   },

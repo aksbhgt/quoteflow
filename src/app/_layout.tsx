@@ -1,10 +1,24 @@
-import { DarkTheme, DefaultTheme, Stack, ThemeProvider } from 'expo-router';
-import * as SplashScreen from 'expo-splash-screen';
-import { useColorScheme, View } from 'react-native';
+import { useFonts } from "expo-font";
+import { DefaultTheme, Stack, ThemeProvider } from "expo-router";
+import * as SplashScreen from "expo-splash-screen";
+import { View } from "react-native";
 
-import { AnimatedSplashOverlay } from '@/components/animated-icon';
-import { AuthProvider, useAuth } from '@/features/auth/auth-context';
-import { getAuthRouteState } from '@/features/auth/auth-state';
+import {
+  PlusJakartaSans_400Regular,
+  PlusJakartaSans_500Medium,
+  PlusJakartaSans_600SemiBold,
+  PlusJakartaSans_700Bold,
+} from "@expo-google-fonts/plus-jakarta-sans";
+
+import {
+  JetBrainsMono_500Medium,
+  JetBrainsMono_700Bold,
+} from "@expo-google-fonts/jetbrains-mono";
+
+import { AnimatedSplashOverlay } from "@/components/animated-icon";
+import { Colors } from "@/constants/theme";
+import { AuthProvider, useAuth } from "@/features/auth/auth-context";
+import { getAuthRouteState } from "@/features/auth/auth-state";
 
 SplashScreen.preventAutoHideAsync();
 
@@ -15,19 +29,20 @@ function RootNavigator() {
   return (
     <>
       <AnimatedSplashOverlay />
-      {routeState === 'loading' ? (
+      {routeState === "loading" ? (
         <View style={{ flex: 1 }} />
       ) : (
         <Stack
-          key={user?.uid ?? 'signed-out'}
-          screenOptions={{ headerShown: false }}>
-          <Stack.Protected guard={routeState === 'auth'}>
+          key={user?.uid ?? "signed-out"}
+          screenOptions={{ headerShown: false }}
+        >
+          <Stack.Protected guard={routeState === "auth"}>
             <Stack.Screen name="auth" />
           </Stack.Protected>
-          <Stack.Protected guard={routeState === 'bootstrap'}>
+          <Stack.Protected guard={routeState === "bootstrap"}>
             <Stack.Screen name="bootstrap-profile" />
           </Stack.Protected>
-          <Stack.Protected guard={routeState === 'app'}>
+          <Stack.Protected guard={routeState === "app"}>
             <Stack.Screen name="(app)" />
           </Stack.Protected>
         </Stack>
@@ -36,10 +51,32 @@ function RootNavigator() {
   );
 }
 
+const navTheme = {
+  ...DefaultTheme,
+  colors: {
+    ...DefaultTheme.colors,
+    primary: Colors.light.accent,
+    background: Colors.light.background,
+    card: Colors.light.backgroundElement,
+    text: Colors.light.text,
+    border: Colors.light.border,
+  },
+};
+
 export default function RootLayout() {
-  const colorScheme = useColorScheme();
+  const [fontsLoaded, fontError] = useFonts({
+    PlusJakartaSans_400Regular,
+    PlusJakartaSans_500Medium,
+    PlusJakartaSans_600SemiBold,
+    PlusJakartaSans_700Bold,
+    JetBrainsMono_500Medium,
+    JetBrainsMono_700Bold,
+  });
+
+  if (!fontsLoaded && !fontError) return null;
+
   return (
-    <ThemeProvider value={colorScheme === 'dark' ? DarkTheme : DefaultTheme}>
+    <ThemeProvider value={navTheme}>
       <AuthProvider>
         <RootNavigator />
       </AuthProvider>

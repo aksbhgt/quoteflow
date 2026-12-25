@@ -1,6 +1,6 @@
 {
   "expo": {
-    "name": "quoteflow",
+    "name": "QuoteFlow",
     "slug": "quoteflow",
     "version": "1.0.0",
     "orientation": "portrait",
@@ -20,8 +20,18 @@
       "predictiveBackGestureEnabled": false
     },
     "web": {
-      "output": "server",
-      "favicon": "./assets/images/favicon.png"
+      "output": "single",
+      "favicon": "./assets/images/favicon.png",
+      "name": "QuoteFlow",
+      "shortName": "QuoteFlow",
+      "description": "Quotations, clients, and invoice drafts for QuoteFlow.",
+      "lang": "en",
+      "themeColor": "#004B40",
+      "backgroundColor": "#F1F1F1",
+      "display": "standalone",
+      "orientation": "portrait",
+      "startUrl": "/",
+      "scope": "/"
     },
     "plugins": [
       "expo-router",

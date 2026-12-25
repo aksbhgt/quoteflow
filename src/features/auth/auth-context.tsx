@@ -11,10 +11,11 @@ import {
 import type { User } from 'firebase/auth';
 
 import type { BusinessProfile } from '@/features/business-profile/types';
-import { getBusinessProfile } from '@/features/business-profile/business-profile-storage';
+import { cacheBusinessProfile, getBusinessProfile } from '@/features/business-profile/business-profile-storage';
 
 import {
   bootstrapBusinessAccount,
+  businessProfileFromRemote,
   exchangeEmailConfirmationCode,
   getExistingBusinessProfile,
   recoverStoredBootstrap,
@@ -41,6 +42,7 @@ type AuthContextValue = {
   completeBootstrap: (profile: BusinessProfile) => Promise<void>;
   retryBootstrap: () => Promise<void>;
   exchangeConfirmationCode: (code: string) => Promise<void>;
+  syncLocalProfile: (profile: BusinessProfile) => void;
 };
 
 const AuthContext = createContext<AuthContextValue | null>(null);
@@ -68,17 +70,28 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         const remoteProfile = await getExistingBusinessProfile();
         if (remoteProfile) {
           if (generationRef.current !== generation) return;
+          const profile = businessProfileFromRemote(remoteProfile);
           setAccountError(null);
-          setLocalProfile(null);
+          setLocalProfile(profile);
           setAccountStatus('ready');
+          void cacheBusinessProfile({
+            ...profile,
+            gstin: profile.gstin ?? '',
+          }).catch(() => undefined);
           return;
         }
 
-        const recovered = await recoverStoredBootstrap(currentUser.uid);
-        if (recovered) {
+        const recoveredProfile = await recoverStoredBootstrap(currentUser.uid);
+        if (recoveredProfile) {
           if (generationRef.current !== generation) return;
+          const profile = businessProfileFromRemote(recoveredProfile);
           setAccountError(null);
+          setLocalProfile(profile);
           setAccountStatus('ready');
+          void cacheBusinessProfile({
+            ...profile,
+            gstin: profile.gstin ?? '',
+          }).catch(() => undefined);
           return;
         }
 
@@ -230,6 +243,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return exchangeEmailConfirmationCode(code);
   }, []);
 
+  const syncLocalProfile = useCallback((profile: BusinessProfile) => {
+    setLocalProfile(profile);
+  }, []);
+
   const value = useMemo<AuthContextValue>(
     () => ({
       user,
@@ -245,6 +262,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       completeBootstrap,
       retryBootstrap,
       exchangeConfirmationCode,
+      syncLocalProfile,
     }),
     [
       user,
@@ -260,6 +278,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       completeBootstrap,
       retryBootstrap,
       exchangeConfirmationCode,
+      syncLocalProfile,
     ]
   );
 

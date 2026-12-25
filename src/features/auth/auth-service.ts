@@ -52,6 +52,19 @@ export function businessProfileFormDataFromRemote(
   };
 }
 
+export function businessProfileFromRemote(
+  profile: RemoteBusinessProfile
+): BusinessProfile {
+  return {
+    ownerName: profile.owner_name,
+    businessName: profile.business_name,
+    registrationStatus: profile.registration_status,
+    gstin: profile.gstin,
+    address: profile.address,
+    stateCode: profile.state_code,
+  };
+}
+
 export class BusinessProfileVersionConflictError extends Error {
   constructor() {
     super('The business profile was updated by another session.');
@@ -368,16 +381,14 @@ export async function updateExistingBusinessProfile(
 
 export async function recoverStoredBootstrap(
   userId: string
-): Promise<BootstrapResult | null> {
+): Promise<RemoteBusinessProfile | null> {
   const requestId = await getBootstrapRequestId(userId);
   if (!requestId) return null;
   // Recovery is handled by the bootstrap endpoint's idempotency behavior.
   // If we have a stored request id, ask the server by attempting a no-op-safe
   // lookup through GET; the actual idempotent replay happens on bootstrap call.
   // Keep a direct profile check as the authoritative recovery signal.
-  const profile = await getExistingBusinessProfile();
-  if (!profile) return null;
-  return { businessProfileId: profile.id, existing: true };
+  return getExistingBusinessProfile();
 }
 
 export async function bootstrapBusinessAccount(

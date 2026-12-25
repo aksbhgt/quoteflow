@@ -119,7 +119,7 @@ export default function QuotationLineItemForm({
               value={form.description}
               onChangeText={(v) => update('description', v)}
               placeholder="What is this for?"
-              placeholderTextColor={theme.muted}
+              placeholderTextColor={theme.placeholder}
               autoCapitalize="sentences"
               multiline
               textAlignVertical="top"
@@ -142,7 +142,7 @@ export default function QuotationLineItemForm({
                 value={form.quantity}
                 onChangeText={(v) => update('quantity', v)}
                 placeholder="1"
-                placeholderTextColor={theme.muted}
+                placeholderTextColor={theme.placeholder}
                 keyboardType="decimal-pad"
                 style={inputStyle('quantity')}
               />
@@ -161,7 +161,7 @@ export default function QuotationLineItemForm({
                 value={form.unitRate}
                 onChangeText={(v) => update('unitRate', v)}
                 placeholder="0.00"
-                placeholderTextColor={theme.muted}
+                placeholderTextColor={theme.placeholder}
                 keyboardType="decimal-pad"
                 style={inputStyle('unitRate')}
               />
@@ -182,7 +182,7 @@ export default function QuotationLineItemForm({
               value={form.discountPercent}
               onChangeText={(v) => update('discountPercent', v)}
               placeholder="0"
-              placeholderTextColor={theme.muted}
+              placeholderTextColor={theme.placeholder}
               keyboardType="decimal-pad"
               style={inputStyle('discountPercent')}
             />
@@ -207,7 +207,7 @@ export default function QuotationLineItemForm({
               <Text style={[styles.previewLabel, { color: theme.textSecondary }]}>
                 Item total
               </Text>
-              <Text style={[styles.previewAmount, { color: theme.text }]}>
+              <Text style={[styles.previewAmount, { color: theme.money }]}>
                 {formatINR(liveTotal)}
               </Text>
             </View>
@@ -217,9 +217,9 @@ export default function QuotationLineItemForm({
           <View style={styles.actions}>
             <Pressable
               onPress={onCancel}
-              style={[styles.btn, styles.cancelBtn, { borderColor: theme.border }]}
+              style={[styles.btn, styles.cancelBtn, { borderColor: theme.outline, backgroundColor: theme.backgroundElement }]}
             >
-              <Text style={[styles.cancelText, { color: theme.text }]}>Cancel</Text>
+              <Text style={[styles.cancelText, { color: theme.accent }]}>Cancel</Text>
             </Pressable>
             <Pressable
               onPress={handleSave}
@@ -267,7 +267,7 @@ const styles = StyleSheet.create({
   input: {
     minHeight: 48,
     borderWidth: 1,
-    borderRadius: 6,
+    borderRadius: 10,
     paddingHorizontal: Spacing.three,
     paddingVertical: Spacing.two,
     fontFamily: Fonts.sans,
@@ -287,7 +287,7 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     alignItems: 'center',
     borderWidth: 1,
-    borderRadius: 6,
+    borderRadius: 10,
     paddingHorizontal: Spacing.three,
     paddingVertical: Spacing.two,
     marginBottom: Spacing.three,
@@ -309,7 +309,7 @@ const styles = StyleSheet.create({
   btn: {
     flex: 1,
     minHeight: 48,
-    borderRadius: 6,
+    borderRadius: 10,
     alignItems: 'center',
     justifyContent: 'center',
   },

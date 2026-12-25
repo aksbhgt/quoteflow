@@ -96,13 +96,13 @@ export default function SignInScreen() {
           keyboardType="email-address"
           onChangeText={setEmail}
           placeholder="you@example.com"
-          placeholderTextColor={theme.muted}
+          placeholderTextColor={theme.placeholder}
           style={[
             styles.input,
             {
               color: theme.text,
               backgroundColor: theme.backgroundElement,
-              borderColor: theme.border,
+              borderColor: theme.outlineSoft,
             },
           ]}
           textContentType="emailAddress"
@@ -117,14 +117,14 @@ export default function SignInScreen() {
           onChangeText={setPassword}
           onSubmitEditing={() => void submit()}
           placeholder="Password"
-          placeholderTextColor={theme.muted}
+          placeholderTextColor={theme.placeholder}
           secureTextEntry
           style={[
             styles.input,
             {
               color: theme.text,
               backgroundColor: theme.backgroundElement,
-              borderColor: theme.border,
+              borderColor: theme.outlineSoft,
             },
           ]}
           textContentType={mode === 'sign-up' ? 'newPassword' : 'password'}
@@ -211,11 +211,16 @@ const styles = StyleSheet.create({
     paddingHorizontal: Spacing.three,
     paddingVertical: Spacing.four,
   },
+  brandRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.two,
+    marginBottom: Spacing.four,
+  },
   brand: {
     fontFamily: Fonts.sans,
     fontSize: 24,
     fontWeight: '700',
-    marginBottom: Spacing.four,
   },
   title: {
     fontFamily: Fonts.sans,
@@ -238,7 +243,7 @@ const styles = StyleSheet.create({
   input: {
     minHeight: 50,
     borderWidth: 1,
-    borderRadius: 6,
+    borderRadius: 10,
     paddingHorizontal: Spacing.three,
     fontFamily: Fonts.sans,
     fontSize: 16,
@@ -252,7 +257,7 @@ const styles = StyleSheet.create({
   },
   primaryButton: {
     minHeight: 50,
-    borderRadius: 6,
+    borderRadius: 10,
     alignItems: 'center',
     justifyContent: 'center',
     marginTop: Spacing.one,

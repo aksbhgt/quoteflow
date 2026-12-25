@@ -92,10 +92,10 @@ export function InvoiceScreenLayout({
                 onPress={onCancelFinalization}
                 style={[
                   styles.finalizationButton,
-                  { borderColor: theme.border, opacity: saving ? 0.6 : 1 },
+                  { borderColor: theme.outline, backgroundColor: theme.backgroundElement, opacity: saving ? 0.6 : 1 },
                 ]}
               >
-                <Text style={[styles.finalizationCancelText, { color: theme.text }]}>
+                <Text style={[styles.finalizationCancelText, { color: theme.accent }]}>
                   Cancel
                 </Text>
               </Pressable>
@@ -145,9 +145,9 @@ export function InvoiceScreenLayout({
                 accessibilityLabel="Cancel delete draft invoice"
                 disabled={deleteConfirmation?.submitting}
                 onPress={onCancelDelete}
-                style={[styles.finalizationButton, { borderColor: theme.border, opacity: deleteConfirmation?.submitting ? 0.6 : 1 }]}
+                style={[styles.finalizationButton, { borderColor: theme.outline, backgroundColor: theme.backgroundElement, opacity: deleteConfirmation?.submitting ? 0.6 : 1 }]}
               >
-                <Text style={[styles.finalizationCancelText, { color: theme.text }]}>Cancel</Text>
+                <Text style={[styles.finalizationCancelText, { color: theme.accent }]}>Cancel</Text>
               </Pressable>
               <Pressable
                 accessibilityRole="button"
@@ -179,8 +179,8 @@ const styles = StyleSheet.create({
     width: '100%',
     maxWidth: 440,
     alignSelf: 'center',
-    borderWidth: StyleSheet.hairlineWidth,
-    borderRadius: 8,
+    borderWidth: 1,
+    borderRadius: 16,
     padding: Spacing.four,
   },
   finalizationTitle: {
@@ -215,7 +215,7 @@ const styles = StyleSheet.create({
     flex: 1,
     minHeight: 48,
     borderWidth: 1,
-    borderRadius: 6,
+    borderRadius: 10,
     alignItems: 'center',
     justifyContent: 'center',
   },

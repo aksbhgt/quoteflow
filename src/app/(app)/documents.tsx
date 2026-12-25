@@ -41,8 +41,13 @@ import {
 } from '@/features/documents/pdf-export';
 
 import { Colors, Fonts, MaxContentWidth, Spacing } from '@/constants/theme';
-import { getBusinessProfile } from '@/features/business-profile/business-profile-storage';
+import { cacheBusinessProfile, getBusinessProfile } from '@/features/business-profile/business-profile-storage';
 import type { BusinessProfile } from '@/features/business-profile/types';
+import {
+  businessProfileFormDataFromRemote,
+  getExistingBusinessProfile,
+} from '@/features/auth/auth-service';
+import { getClientApiErrorMessage } from '@/features/clients/client-storage';
 import { getClients } from '@/features/clients/client-storage';
 import type { Client } from '@/features/clients/types';
 import {
@@ -226,8 +231,8 @@ export default function DocumentsScreen() {
       setInvoices(invs);
       setClients(cs);
       return true;
-    } catch {
-      setLoadError('Could not load data. Tap to retry.');
+    } catch (error) {
+      setLoadError(getClientApiErrorMessage(error, 'Could not load data. Tap to retry.'));
       return false;
     } finally {
       setLoading(false);
@@ -243,14 +248,25 @@ export default function DocumentsScreen() {
     setProfileLoading(true);
     setProfileError('');
     try {
+      const remoteProfile = await getExistingBusinessProfile();
+      if (remoteProfile) {
+        const cached = await cacheBusinessProfile(
+          businessProfileFormDataFromRemote(remoteProfile)
+        );
+        setBusinessProfile(cached);
+        return;
+      }
+      // Fallback for bootstrap/offline recovery edge cases.
       setBusinessProfile(await getBusinessProfile());
     } catch (error) {
-      setBusinessProfile(null);
-      setProfileError(
-        error instanceof Error
-          ? error.message
-          : 'Could not load the business profile.'
-      );
+      const local = await getBusinessProfile().catch(() => null);
+      if (local) {
+        setBusinessProfile(local);
+        setProfileError('');
+      } else {
+        setBusinessProfile(null);
+        setProfileError(getClientApiErrorMessage(error, 'Could not load the business profile.'));
+      }
     } finally {
       setProfileLoading(false);
     }
@@ -780,7 +796,7 @@ export default function DocumentsScreen() {
             value={quotationSearch}
             onChangeText={setQuotationSearch}
             placeholder="Search number, client or status…"
-            placeholderTextColor={theme.muted}
+            placeholderTextColor={theme.placeholder}
             style={[styles.searchInput, { color: theme.text, backgroundColor: theme.backgroundElement, borderColor: theme.border }]}
           />
 
@@ -820,7 +836,7 @@ export default function DocumentsScreen() {
                         label={Q_STATUS_LABELS[q.status]}
                       />
                     </View>
-                    <Text style={[styles.cardAmount, { color: theme.text }]}>
+                    <Text style={[styles.cardAmount, { color: theme.money }]}>
                       {formatINR(q.grandTotal)}
                     </Text>
                   </View>
@@ -1228,7 +1244,7 @@ export default function DocumentsScreen() {
           value={invoiceSearch}
           onChangeText={setInvoiceSearch}
           placeholder="Search number, client or status…"
-          placeholderTextColor={theme.muted}
+          placeholderTextColor={theme.placeholder}
           style={[styles.searchInput, { color: theme.text, backgroundColor: theme.backgroundElement, borderColor: theme.border }]}
         />
 
@@ -1274,7 +1290,7 @@ export default function DocumentsScreen() {
                         label={INV_STATUS_LABELS[inv.status]}
                       />
                     </View>
-                    <Text style={[styles.cardAmount, { color: theme.text }]}>
+                    <Text style={[styles.cardAmount, { color: theme.money }]}>
                       {formatINR(inv.taxSummary.grandTotal)}
                     </Text>
                   </View>
@@ -1331,7 +1347,7 @@ export default function DocumentsScreen() {
                     <Text style={[styles.pickerRowNumber, { color: theme.text }]}>
                       {q.quotationNumber}
                     </Text>
-                    <Text style={[styles.pickerRowAmount, { color: theme.text }]}>
+                    <Text style={[styles.pickerRowAmount, { color: theme.money }]}>
                       {formatINR(q.grandTotal)}
                     </Text>
                   </View>
@@ -1490,13 +1506,13 @@ function TotalRow({
   bold?: boolean;
   muted?: boolean;
 }) {
-  const color = muted ? theme.textSecondary : theme.text;
+  const labelColor = muted ? theme.textSecondary : theme.text;
   return (
     <View style={styles.totalsRow}>
-      <Text style={[styles.totalsLabel, { color }, bold && styles.totalsBold]}>
+      <Text style={[styles.totalsLabel, { color: labelColor }, bold && styles.totalsBold]}>
         {label}
       </Text>
-      <Text style={[styles.totalsValue, { color }, bold && styles.totalsBold]}>
+      <Text style={[styles.totalsValue, { color: theme.money }, bold && styles.totalsBold]}>
         {value}
       </Text>
     </View>
@@ -1521,10 +1537,10 @@ function QLineItemRow({
     >
       <View style={styles.lineItemMain}>
         <Text style={[styles.lineItemDesc, { color: theme.text }]}>{item.description}</Text>
-        <Text style={[styles.lineItemTotal, { color: theme.text }]}>{formatINR(item.total)}</Text>
+        <Text style={[styles.lineItemTotal, { color: theme.money }]}>{formatINR(item.total)}</Text>
       </View>
       <Text style={[styles.lineItemMeta, { color: theme.textSecondary }]}>
-        {item.quantity} × {formatINR(item.unitRate)}
+        {item.quantity} × <Text style={{ color: theme.money }}>{formatINR(item.unitRate)}</Text>
         {item.discountPercent > 0 ? ` − ${item.discountPercent}%` : ''}
       </Text>
     </View>
@@ -1551,10 +1567,10 @@ function InvLineItemRow({
     >
       <View style={styles.lineItemMain}>
         <Text style={[styles.lineItemDesc, { color: theme.text }]}>{item.description}</Text>
-        <Text style={[styles.lineItemTotal, { color: theme.text }]}>{formatINR(item.lineTotal)}</Text>
+        <Text style={[styles.lineItemTotal, { color: theme.money }]}>{formatINR(item.lineTotal)}</Text>
       </View>
       <Text style={[styles.lineItemMeta, { color: theme.textSecondary }]}>
-        {item.quantity} × {formatINR(item.unitRate)}
+        {item.quantity} × <Text style={{ color: theme.money }}>{formatINR(item.unitRate)}</Text>
         {item.discountPercent > 0 ? ` − ${item.discountPercent}%` : ''}
         {item.supplyTreatment === 'taxable'
           ? isInterState

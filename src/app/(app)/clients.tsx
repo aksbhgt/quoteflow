@@ -208,7 +208,7 @@ export default function ClientsScreen() {
             styles.detailsCard,
             {
               backgroundColor: theme.backgroundElement,
-              borderColor: theme.border,
+              borderColor: theme.outlineSoft,
             },
           ]}>
             <Detail label="Phone" value={selectedClient.phone} theme={theme} />
@@ -259,13 +259,13 @@ export default function ClientsScreen() {
           value={search}
           onChangeText={setSearch}
           placeholder="Search name, phone or business..."
-          placeholderTextColor={theme.muted}
+          placeholderTextColor={theme.placeholder}
           style={[
             styles.searchInput,
             {
               color: theme.text,
               backgroundColor: theme.backgroundElement,
-              borderColor: theme.border,
+              borderColor: theme.outlineSoft,
             },
           ]}
         />
@@ -285,7 +285,7 @@ export default function ClientsScreen() {
             styles.emptyCard,
             {
               backgroundColor: theme.backgroundElement,
-              borderColor: theme.border,
+              borderColor: theme.outlineSoft,
             },
           ]}>
             <Text style={[styles.emptyTitle, { color: theme.text }]}>
@@ -307,7 +307,7 @@ export default function ClientsScreen() {
                   styles.clientCard,
                   {
                     backgroundColor: theme.backgroundElement,
-                    borderColor: theme.border,
+                    borderColor: theme.outlineSoft,
                   },
                 ]}>
                 <View style={styles.clientInfo}>
@@ -381,7 +381,7 @@ const styles = StyleSheet.create({
   },
   addButton: {
     minHeight: 48,
-    borderRadius: 6,
+    borderRadius: 10,
     alignItems: 'center',
     justifyContent: 'center',
     marginBottom: Spacing.three,
@@ -395,7 +395,7 @@ const styles = StyleSheet.create({
   searchInput: {
     minHeight: 48,
     borderWidth: 1,
-    borderRadius: 6,
+    borderRadius: 10,
     paddingHorizontal: Spacing.three,
     fontFamily: Fonts.sans,
     fontSize: 14,
@@ -477,7 +477,7 @@ const styles = StyleSheet.create({
   },
   actionButton: {
     minHeight: 48,
-    borderRadius: 6,
+    borderRadius: 10,
     alignItems: 'center',
     justifyContent: 'center',
   },

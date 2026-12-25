@@ -52,7 +52,7 @@ function formDataFromProfile(
 export default function BusinessProfileScreen() {
   const scheme = useColorScheme();
   const theme = Colors[scheme === 'dark' ? 'dark' : 'light'];
-  const { user } = useAuth();
+  const { user, syncLocalProfile } = useAuth();
   const userId = user?.uid;
   const [profile, setProfile] = useState<BusinessProfile | null>(null);
   const [profileVersion, setProfileVersion] = useState<number | null>(null);
@@ -81,6 +81,7 @@ export default function BusinessProfileScreen() {
         setProfileVersion(remoteProfile.version);
         setEditing(false);
         setLoadError('');
+        syncLocalProfile(cachedProfile);
       } catch (error) {
         if (active) setLoadError(errorMessage(error));
       } finally {
@@ -112,6 +113,7 @@ export default function BusinessProfileScreen() {
       setProfile(cachedProfile);
       setProfileVersion(updatedProfile.version);
       setEditing(false);
+      syncLocalProfile(cachedProfile);
     } catch (error) {
       if (!(error instanceof BusinessProfileVersionConflictError)) throw error;
 
@@ -125,6 +127,7 @@ export default function BusinessProfileScreen() {
         );
         setProfile(cachedProfile);
         setProfileVersion(latestProfile.version);
+        syncLocalProfile(cachedProfile);
       } catch (refreshError) {
         throw new AggregateError(
           [error, refreshError],

@@ -82,6 +82,25 @@ describe('authenticatedApiRequest', () => {
     expect(globalThis.fetch).not.toHaveBeenCalled();
   });
 
+  it('maps network failures to an actionable ApiRequestError', async () => {
+    const getIdToken = jest.fn().mockResolvedValue('firebase-id-token');
+    mockGetFirebaseAuth.mockReturnValue({
+      currentUser: { uid: 'user-1', emailVerified: true, getIdToken },
+    });
+    (globalThis.fetch as jest.Mock).mockRejectedValue(new TypeError('Network request failed'));
+
+    await expect(
+      authenticatedApiRequest({ path: '/api/account/bootstrap', method: 'POST', body: { ok: true } })
+    ).rejects.toMatchObject({
+      status: 0,
+      code: 'NETWORK_ERROR',
+    });
+
+    await expect(
+      authenticatedApiRequest({ path: '/api/account/bootstrap', method: 'POST', body: { ok: true } })
+    ).rejects.toThrow(/Could not reach the server/);
+  });
+
   it('sends a Firebase bearer token and idempotency key', async () => {
     const getIdToken = jest.fn().mockResolvedValue('firebase-id-token');
     mockGetFirebaseAuth.mockReturnValue({

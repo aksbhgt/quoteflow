@@ -1,13 +1,32 @@
-import { useRouter } from 'expo-router';
-import { Pressable, ScrollView, StyleSheet, Text, View, useColorScheme } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { useRouter } from "expo-router";
+import {
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  View,
+  useColorScheme,
+} from "react-native";
+import { SafeAreaView } from "react-native-safe-area-context";
 
-import { Colors } from '@/constants/theme';
+import { BrandLogo } from "@/components/brand-logo";
+import { Colors, Fonts } from "@/constants/theme";
+import { useAuth } from "@/features/auth/auth-context";
+
+function getGreeting(hour: number): string {
+  if (hour < 12) return "Good morning";
+  if (hour < 17) return "Good afternoon";
+  return "Good evening";
+}
 
 export default function HomeScreen() {
   const router = useRouter();
   const scheme = useColorScheme();
-  const c = scheme === 'dark' ? Colors.dark : Colors.light;
+  const c = scheme === "dark" ? Colors.dark : Colors.light;
+  const { localProfile } = useAuth();
+  const userName = localProfile?.ownerName?.trim();
+  const greeting = getGreeting(new Date().getHours());
+  const heading = userName ? `${greeting}, ${userName}.` : `${greeting}.`;
 
   return (
     <SafeAreaView style={[styles.safe, { backgroundColor: c.background }]}>
@@ -15,6 +34,7 @@ export default function HomeScreen() {
         contentContainerStyle={styles.content}
         showsVerticalScrollIndicator={false}
       >
+        {/* Header */}
         <View style={styles.header}>
           <View>
             <Text style={[styles.brand, { color: c.text }]}>quoteflow.</Text>
@@ -22,73 +42,152 @@ export default function HomeScreen() {
               YOUR BUSINESS, IN GOOD ORDER.
             </Text>
           </View>
-          <View style={[styles.avatar, { backgroundColor: c.backgroundSelected }]}>
-            <Text style={[styles.avatarText, { color: c.text }]}>A</Text>
-          </View>
         </View>
 
+        {/* Greeting */}
         <View style={styles.greeting}>
-          <Text style={[styles.eyebrow, { color: c.accent }]}>YOUR WORKSPACE</Text>
-          <Text style={[styles.heading, { color: c.text }]}>Good evening.</Text>
+          <Text style={[styles.eyebrow, { color: c.accent }]}>
+            YOUR WORKSPACE
+          </Text>
+
+          <Text style={[styles.heading, { color: c.text }]}>{heading}</Text>
+
           <Text style={[styles.subtitle, { color: c.textSecondary }]}>
             Ready to take care of business?
           </Text>
         </View>
 
-        <View style={[styles.balanceCard, { backgroundColor: '#202722' }]}>
+        {/* Feature card */}
+        <View style={styles.balanceCard}>
           <Text style={styles.cardEyebrow}>QUOTE AND INVOICE MANAGEMENT</Text>
+
           <Text style={styles.cardHeading}>Everything starts</Text>
           <Text style={styles.cardHeading}>with a clear record.</Text>
+
           <View style={styles.cardFooter}>
             <Text style={styles.cardFooterText}>YOUR BUSINESS DESK</Text>
-            <Text style={styles.cardMark}>Q.</Text>
+            <BrandLogo size={36} style={styles.cardMarkLogo} />
           </View>
         </View>
 
+        {/* Create new */}
         <View style={styles.sectionHeader}>
-          <Text style={[styles.sectionTitle, { color: c.text }]}>Create new</Text>
+          <Text style={[styles.sectionTitle, { color: c.text }]}>
+            Create new
+          </Text>
+
           <Text style={[styles.sectionCaption, { color: c.textSecondary }]}>
             DOCUMENTS
           </Text>
         </View>
 
         <View style={styles.actions}>
-          <Pressable accessibilityRole="button" accessibilityLabel="Create quotation" onPress={() => router.navigate({ pathname: "/documents", params: { tab: "quotations" } })} style={({ pressed }) => [styles.actionCard, { backgroundColor: c.backgroundElement, borderColor: c.border, opacity: pressed ? 0.75 : 1 }]}>
-            <Text style={[styles.actionSymbol, { color: c.accent }]}>＋</Text>
-            <Text style={[styles.actionTitle, { color: c.text }]}>Quotation</Text>
-            <Text style={[styles.actionDescription, { color: c.textSecondary }]}>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Create quotation"
+            onPress={() =>
+              router.navigate({
+                pathname: "/documents",
+                params: { tab: "quotations" },
+              })
+            }
+            style={({ pressed }) => [
+              styles.actionCard,
+              {
+                backgroundColor: c.backgroundElement,
+                borderColor: c.outlineSoft,
+                opacity: pressed ? 0.75 : 1,
+              },
+            ]}
+          >
+            <View style={[styles.actionIcon, { borderColor: c.outlineSoft }]}>
+              <Text style={[styles.actionSymbol, { color: c.accent }]}>＋</Text>
+            </View>
+
+            <Text style={[styles.actionTitle, { color: c.text }]}>
+              Quotation
+            </Text>
+
+            <Text
+              style={[styles.actionDescription, { color: c.textSecondary }]}
+            >
               Share an estimate with your client.
             </Text>
           </Pressable>
 
-          <Pressable accessibilityRole="button" accessibilityLabel="Create invoice" onPress={() => router.navigate({ pathname: "/documents", params: { tab: "invoices" } })} style={({ pressed }) => [styles.actionCard, { backgroundColor: c.backgroundElement, borderColor: c.border, opacity: pressed ? 0.75 : 1 }]}>
-            <Text style={[styles.actionSymbol, { color: c.accent }]}>＋</Text>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Create invoice"
+            onPress={() =>
+              router.navigate({
+                pathname: "/documents",
+                params: { tab: "invoices" },
+              })
+            }
+            style={({ pressed }) => [
+              styles.actionCard,
+              {
+                backgroundColor: c.backgroundElement,
+                borderColor: c.outlineSoft,
+                opacity: pressed ? 0.75 : 1,
+              },
+            ]}
+          >
+            <View style={[styles.actionIcon, { borderColor: c.outlineSoft }]}>
+              <Text style={[styles.actionSymbol, { color: c.accent }]}>＋</Text>
+            </View>
+
             <Text style={[styles.actionTitle, { color: c.text }]}>Invoice</Text>
-            <Text style={[styles.actionDescription, { color: c.textSecondary }]}>
+
+            <Text
+              style={[styles.actionDescription, { color: c.textSecondary }]}
+            >
               Create a record of work billed.
             </Text>
           </Pressable>
         </View>
 
+        {/* Recent documents */}
         <View style={styles.sectionHeader}>
-          <Text style={[styles.sectionTitle, { color: c.text }]}>Recent documents</Text>
+          <Text style={[styles.sectionTitle, { color: c.text }]}>
+            Recent documents
+          </Text>
+
           <Text style={[styles.sectionCaption, { color: c.textSecondary }]}>
             HISTORY
           </Text>
         </View>
 
-        <View style={[styles.emptyState, { borderColor: c.border }]}>
-          <View style={[styles.emptyIcon, { backgroundColor: c.backgroundSelected }]}>
-            <Text style={[styles.emptyIconText, { color: c.text }]}>↗</Text>
+        <View
+          style={[
+            styles.emptyState,
+            {
+              borderColor: c.outlineSoft,
+              backgroundColor: c.backgroundElement,
+            },
+          ]}
+        >
+          <View
+            style={[
+              styles.emptyIcon,
+              { backgroundColor: c.backgroundSelected },
+            ]}
+          >
+            <Text style={[styles.emptyIconText, { color: c.accent }]}>↗</Text>
           </View>
-          <Text style={[styles.emptyTitle, { color: c.text }]}>A clean slate.</Text>
+
+          <Text style={[styles.emptyTitle, { color: c.text }]}>
+            A clean slate.
+          </Text>
+
           <Text style={[styles.emptyDescription, { color: c.textSecondary }]}>
             Your quotations and invoices will appear here once you create them.
           </Text>
         </View>
 
+        {/* Footer */}
         <Text style={[styles.footer, { color: c.muted }]}>
-          QUOTEFLOW  ·  BUILT FOR BUSINESS
+          QUOTEFLOW · BUILT FOR BUSINESS
         </Text>
       </ScrollView>
     </SafeAreaView>
@@ -99,173 +198,210 @@ const styles = StyleSheet.create({
   safe: {
     flex: 1,
   },
+
   content: {
-    paddingHorizontal: 22,
-    paddingTop: 12,
-    paddingBottom: 40,
-    maxWidth: 700,
-    width: '100%',
-    alignSelf: 'center',
+    paddingHorizontal: 28,
+    paddingTop: 24,
+    paddingBottom: 48,
+    maxWidth: 1100,
+    width: "100%",
+    alignSelf: "center",
   },
+
   header: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
   },
+
   brand: {
-    fontSize: 25,
-    fontWeight: '800',
+    fontFamily: Fonts.serif,
+    fontSize: 27,
     letterSpacing: -1.2,
   },
+
   tagline: {
+    fontFamily: Fonts.sansMedium,
     fontSize: 9,
-    fontWeight: '600',
     letterSpacing: 1.7,
-    marginTop: 3,
+    marginTop: 4,
   },
-  avatar: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  avatarText: {
-    fontSize: 15,
-    fontWeight: '700',
-  },
+
+
+
   greeting: {
-    marginTop: 38,
-    marginBottom: 24,
+    marginTop: 42,
+    marginBottom: 28,
   },
+
   eyebrow: {
+    fontFamily: Fonts.sansMedium,
     fontSize: 10,
-    fontWeight: '700',
     letterSpacing: 2,
-    marginBottom: 10,
+    marginBottom: 12,
   },
+
   heading: {
-    fontSize: 35,
-    fontWeight: '700',
+    fontFamily: Fonts.serif,
+    fontSize: 38,
     letterSpacing: -1.5,
   },
+
   subtitle: {
+    fontFamily: Fonts.sans,
     fontSize: 14,
-    marginTop: 7,
+    marginTop: 9,
   },
+
   balanceCard: {
-    borderRadius: 5,
-    padding: 24,
-    minHeight: 190,
-    justifyContent: 'center',
+    backgroundColor: "#004B40",
+    borderRadius: 24,
+    borderWidth: 1,
+    borderColor: "#1C6558",
+    padding: 30,
+    minHeight: 220,
+    justifyContent: "center",
   },
+
   cardEyebrow: {
-    color: '#D2C8B8',
+    color: "#C8DCD5",
+    fontFamily: Fonts.sansMedium,
     fontSize: 9,
-    fontWeight: '700',
     letterSpacing: 1.8,
-    marginBottom: 20,
+    marginBottom: 22,
   },
+
   cardHeading: {
-    color: '#F7F5F0',
-    fontSize: 25,
-    fontWeight: '600',
+    color: "#FFFFFF",
+    fontFamily: Fonts.rounded,
+    fontSize: 27,
     letterSpacing: -0.7,
   },
+
   cardFooter: {
-    marginTop: 24,
-    paddingTop: 13,
+    marginTop: 28,
+    paddingTop: 16,
     borderTopWidth: 1,
-    borderTopColor: '#555A52',
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
+    borderTopColor: "#39766B",
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
   },
+
   cardFooterText: {
-    color: '#C0BBAE',
+    color: "#C8DCD5",
+    fontFamily: Fonts.sansMedium,
     fontSize: 9,
     letterSpacing: 1.5,
   },
-  cardMark: {
-    color: '#D17B5E',
-    fontSize: 20,
-    fontWeight: '800',
+
+    cardMarkLogo: {
+    width: 36,
+    height: 36,
   },
+
   sectionHeader: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'baseline',
-    marginTop: 34,
-    marginBottom: 15,
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "baseline",
+    marginTop: 38,
+    marginBottom: 17,
   },
+
   sectionTitle: {
-    fontSize: 18,
-    fontWeight: '700',
+    fontFamily: Fonts.rounded,
+    fontSize: 19,
     letterSpacing: -0.4,
   },
+
   sectionCaption: {
+    fontFamily: Fonts.sansMedium,
     fontSize: 9,
-    fontWeight: '700',
     letterSpacing: 1.5,
   },
+
   actions: {
-    flexDirection: 'row',
-    gap: 12,
+    flexDirection: "row",
+    gap: 14,
   },
+
   actionCard: {
     flex: 1,
-    minHeight: 140,
+    minWidth: 0,
+    minHeight: 165,
     borderWidth: 1,
-    borderRadius: 5,
-    padding: 16,
+    borderRadius: 22,
+    padding: 20,
   },
+
+  actionIcon: {
+    width: 38,
+    height: 38,
+    borderRadius: 13,
+    backgroundColor: "#E5F1ED",
+    alignItems: "center",
+    justifyContent: "center",
+    marginBottom: 17,
+  },
+
   actionSymbol: {
-    fontSize: 25,
-    marginBottom: 13,
+    fontFamily: Fonts.sans,
+    fontSize: 23,
+    lineHeight: 28,
   },
+
   actionTitle: {
-    fontSize: 15,
-    fontWeight: '700',
+    fontFamily: Fonts.rounded,
+    fontSize: 16,
   },
+
   actionDescription: {
-    fontSize: 11,
-    lineHeight: 17,
-    marginTop: 6,
+    fontFamily: Fonts.sans,
+    fontSize: 12,
+    lineHeight: 19,
+    marginTop: 7,
   },
+
   emptyState: {
     borderWidth: 1,
-    borderStyle: 'dashed',
-    borderRadius: 5,
-    padding: 25,
-    alignItems: 'center',
+    borderRadius: 22,
+    padding: 30,
+    alignItems: "center",
   },
+
   emptyIcon: {
-    width: 42,
-    height: 42,
-    borderRadius: 21,
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginBottom: 13,
+    width: 46,
+    height: 46,
+    borderRadius: 16,
+    alignItems: "center",
+    justifyContent: "center",
+    marginBottom: 15,
   },
+
   emptyIconText: {
-    fontSize: 20,
+    fontFamily: Fonts.sansMedium,
+    fontSize: 21,
   },
+
   emptyTitle: {
-    fontSize: 15,
-    fontWeight: '700',
+    fontFamily: Fonts.rounded,
+    fontSize: 16,
   },
+
   emptyDescription: {
+    fontFamily: Fonts.sans,
     fontSize: 12,
-    lineHeight: 18,
-    textAlign: 'center',
-    marginTop: 6,
-    maxWidth: 250,
+    lineHeight: 19,
+    textAlign: "center",
+    marginTop: 7,
+    maxWidth: 280,
   },
+
   footer: {
-    textAlign: 'center',
+    fontFamily: Fonts.sansMedium,
+    textAlign: "center",
     fontSize: 9,
-    fontWeight: '600',
     letterSpacing: 1.5,
-    marginTop: 35,
+    marginTop: 38,
   },
 });

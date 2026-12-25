@@ -125,6 +125,16 @@ async function getVerifiedIdToken(): Promise<string> {
   return token;
 }
 
+function isNetworkFailure(error: unknown): boolean {
+  if (error instanceof ApiRequestError || error instanceof ApiConfigurationError) return false;
+  if (error instanceof TypeError) return true;
+  if (typeof error === 'object' && error !== null && 'message' in error) {
+    const message = String((error as { message?: unknown }).message ?? '').toLowerCase();
+    return message.includes('network request failed') || message.includes('failed to fetch');
+  }
+  return false;
+}
+
 export async function authenticatedApiRequest<T>(options: {
   path: string;
   method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
@@ -143,11 +153,23 @@ export async function authenticatedApiRequest<T>(options: {
     headers['Idempotency-Key'] = options.idempotencyKey;
   }
 
-  const response = await fetch(`${apiBaseUrl()}${options.path}`, {
-    method: options.method,
-    headers,
-    body: options.body === undefined ? undefined : JSON.stringify(options.body),
-  });
+  let response: Response;
+  try {
+    response = await fetch(`${apiBaseUrl()}${options.path}`, {
+      method: options.method,
+      headers,
+      body: options.body === undefined ? undefined : JSON.stringify(options.body),
+    });
+  } catch (error) {
+    if (isNetworkFailure(error)) {
+      throw new ApiRequestError(
+        0,
+        'Could not reach the server. Check your connection and API URL (use your computer LAN IP for physical Android devices, not localhost).',
+        'NETWORK_ERROR'
+      );
+    }
+    throw error;
+  }
 
   const body = await parseResponseBody(response);
   if (!response.ok) {

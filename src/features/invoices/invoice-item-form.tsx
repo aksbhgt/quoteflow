@@ -183,7 +183,7 @@ export default function InvoiceItemForm({
               value={form.description}
               onChangeText={(v) => update('description', v)}
               placeholder="Product or service description"
-              placeholderTextColor={theme.muted}
+              placeholderTextColor={theme.placeholder}
               autoCapitalize="sentences"
               style={inputStyle(!!errors.description)}
             />
@@ -198,7 +198,7 @@ export default function InvoiceItemForm({
               value={form.hsnSac}
               onChangeText={(v) => update('hsnSac', v)}
               placeholder="4–8 digit code (e.g. 9983)"
-              placeholderTextColor={theme.muted}
+              placeholderTextColor={theme.placeholder}
               keyboardType="number-pad"
               maxLength={8}
               style={inputStyle(!!errors.hsnSac)}
@@ -216,7 +216,7 @@ export default function InvoiceItemForm({
                   value={form.quantity}
                   onChangeText={(v) => update('quantity', v)}
                   placeholder="1"
-                  placeholderTextColor={theme.muted}
+                  placeholderTextColor={theme.placeholder}
                   keyboardType="decimal-pad"
                   style={inputStyle(!!errors.quantity)}
                 />
@@ -231,7 +231,7 @@ export default function InvoiceItemForm({
                   value={form.unitRate}
                   onChangeText={(v) => update('unitRate', v)}
                   placeholder="0.00"
-                  placeholderTextColor={theme.muted}
+                  placeholderTextColor={theme.placeholder}
                   keyboardType="decimal-pad"
                   style={inputStyle(!!errors.unitRate)}
                 />
@@ -248,7 +248,7 @@ export default function InvoiceItemForm({
               value={form.discountPercent}
               onChangeText={(v) => update('discountPercent', v)}
               placeholder="0"
-              placeholderTextColor={theme.muted}
+              placeholderTextColor={theme.placeholder}
               keyboardType="decimal-pad"
               style={inputStyle(!!errors.discountPercent)}
             />
@@ -387,9 +387,9 @@ export default function InvoiceItemForm({
           <View style={styles.actions}>
             <Pressable
               onPress={onCancel}
-              style={[styles.btn, styles.cancelBtn, { borderColor: theme.border }]}
+              style={[styles.btn, styles.cancelBtn, { borderColor: theme.outline, backgroundColor: theme.backgroundElement }]}
             >
-              <Text style={[styles.cancelText, { color: theme.text }]}>Cancel</Text>
+              <Text style={[styles.cancelText, { color: theme.accent }]}>Cancel</Text>
             </Pressable>
             <Pressable
               onPress={handleSave}
@@ -462,11 +462,12 @@ function PreviewRow({
   bold?: boolean;
   muted?: boolean;
 }) {
-  const color = muted ? theme.muted : theme.text;
+  const labelColor = muted ? theme.muted : theme.text;
+  const valueColor = muted ? theme.muted : theme.money;
   return (
     <View style={styles.previewRow}>
-      <Text style={[styles.previewLabel, { color }, bold && styles.bold]}>{label}</Text>
-      <Text style={[styles.previewValue, { color }, bold && styles.bold]}>{value}</Text>
+      <Text style={[styles.previewLabel, { color: labelColor }, bold && styles.bold]}>{label}</Text>
+      <Text style={[styles.previewValue, { color: valueColor }, bold && styles.bold]}>{value}</Text>
     </View>
   );
 }
@@ -507,7 +508,7 @@ const styles = StyleSheet.create({
   input: {
     minHeight: 48,
     borderWidth: 1,
-    borderRadius: 6,
+    borderRadius: 10,
     paddingHorizontal: Spacing.three,
     paddingVertical: Spacing.two,
     fontFamily: Fonts.sans,
@@ -563,7 +564,7 @@ const styles = StyleSheet.create({
   },
   previewCard: {
     borderWidth: 1,
-    borderRadius: 8,
+    borderRadius: 16,
     padding: Spacing.three,
     marginBottom: Spacing.three,
   },
@@ -603,7 +604,7 @@ const styles = StyleSheet.create({
   btn: {
     flex: 1,
     minHeight: 48,
-    borderRadius: 6,
+    borderRadius: 10,
     alignItems: 'center',
     justifyContent: 'center',
   },

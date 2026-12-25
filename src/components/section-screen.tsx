@@ -34,7 +34,7 @@ export default function SectionScreen({
             styles.emptyCard,
             {
               backgroundColor: theme.backgroundElement,
-              borderColor: theme.border,
+              borderColor: theme.outlineSoft,
             },
           ]}>
           <Text style={[styles.emptyTitle, { color: theme.text }]}>
@@ -74,7 +74,7 @@ const styles = StyleSheet.create({
   },
   emptyCard: {
     borderWidth: 1,
-    borderRadius: 8,
+    borderRadius: 20,
     padding: Spacing.four,
     alignItems: 'center',
   },

@@ -6,7 +6,7 @@
  * client selection, and notes. Shows a live totals summary.
  */
 
-import { useState } from 'react';
+import { useState } from "react";
 import {
   Alert,
   KeyboardAvoidingView,
@@ -17,18 +17,22 @@ import {
   StyleSheet,
   Text,
   TextInput,
-  View,
   useColorScheme,
-} from 'react-native';
+  View,
+} from "react-native";
 
-import { Colors, Fonts, Spacing } from '@/constants/theme';
-import { calcItemTotal, calcTotalsFromRaw } from './calculations';
-import { formatINR, formatPercent } from './formatting';
-import { validateQuotationForm, isQuotationFormValid, MAX_NOTES_LENGTH } from './validation';
-import QuotationLineItemForm from './quotation-line-item-form';
-import type { QuotationFormData, QuotationItemFormData } from './types';
-import type { QuotationFormErrors } from './validation';
-import type { Client } from '@/features/clients/types';
+import { Colors, Fonts, Spacing } from "@/constants/theme";
+import type { Client } from "@/features/clients/types";
+import { calcItemTotal, calcTotalsFromRaw } from "./calculations";
+import { formatINR, formatPercent } from "./formatting";
+import QuotationLineItemForm from "./quotation-line-item-form";
+import type { QuotationFormData, QuotationItemFormData } from "./types";
+import type { QuotationFormErrors } from "./validation";
+import {
+  isQuotationFormValid,
+  MAX_NOTES_LENGTH,
+  validateQuotationForm,
+} from "./validation";
 
 type Props = {
   initialValues?: QuotationFormData;
@@ -39,10 +43,10 @@ type Props = {
 };
 
 const emptyForm: QuotationFormData = {
-  clientId: '',
+  clientId: "",
   items: [],
-  notes: '',
-  discountPercent: '',
+  notes: "",
+  discountPercent: "",
 };
 
 /** Convert QuotationItemFormData to numeric values for preview calculations. */
@@ -59,10 +63,10 @@ export default function QuotationForm({
   clients,
   onSubmit,
   onCancel,
-  submitLabel = 'Save quotation',
+  submitLabel = "Save quotation",
 }: Props) {
   const scheme = useColorScheme();
-  const theme = Colors[scheme === 'dark' ? 'dark' : 'light'];
+  const theme = Colors[scheme === "dark" ? "dark" : "light"];
 
   const [form, setForm] = useState<QuotationFormData>(initialValues);
   const [errors, setErrors] = useState<QuotationFormErrors>({});
@@ -73,10 +77,10 @@ export default function QuotationForm({
 
   function updateField<K extends keyof QuotationFormData>(
     field: K,
-    value: QuotationFormData[K]
+    value: QuotationFormData[K],
   ) {
     setForm((prev) => ({ ...prev, [field]: value }));
-    if (field === 'discountPercent' && errors.discountPercent) {
+    if (field === "discountPercent" && errors.discountPercent) {
       setErrors((prev) => ({ ...prev, discountPercent: undefined }));
     }
   }
@@ -111,19 +115,23 @@ export default function QuotationForm({
   }
 
   function handleItemDelete(index: number) {
-    Alert.alert('Remove item?', 'This line item will be removed from the quotation.', [
-      { text: 'Cancel', style: 'cancel' },
-      {
-        text: 'Remove',
-        style: 'destructive',
-        onPress: () => {
-          setForm((prev) => ({
-            ...prev,
-            items: prev.items.filter((_, i) => i !== index),
-          }));
+    Alert.alert(
+      "Remove item?",
+      "This line item will be removed from the quotation.",
+      [
+        { text: "Cancel", style: "cancel" },
+        {
+          text: "Remove",
+          style: "destructive",
+          onPress: () => {
+            setForm((prev) => ({
+              ...prev,
+              items: prev.items.filter((_, i) => i !== index),
+            }));
+          },
         },
-      },
-    ]);
+      ],
+    );
   }
 
   // ── Totals (live preview) ────────────────────────────────────────────────
@@ -160,7 +168,7 @@ export default function QuotationForm({
     <>
       <KeyboardAvoidingView
         style={styles.flex}
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        behavior={Platform.OS === "ios" ? "padding" : undefined}
       >
         <ScrollView
           keyboardShouldPersistTaps="handled"
@@ -168,7 +176,9 @@ export default function QuotationForm({
         >
           <View style={styles.container}>
             <Text style={[styles.heading, { color: theme.text }]}>
-              {submitLabel.includes('Update') ? 'Edit quotation' : 'New quotation'}
+              {submitLabel.includes("Update")
+                ? "Edit quotation"
+                : "New quotation"}
             </Text>
             <Text style={[styles.subheading, { color: theme.textSecondary }]}>
               Add line items, then review the totals before saving.
@@ -178,7 +188,8 @@ export default function QuotationForm({
             <Section title="Client" theme={theme}>
               {clients.length === 0 ? (
                 <Text style={[styles.hint, { color: theme.muted }]}>
-                  No clients saved yet. You can still save this quotation without one.
+                  No clients saved yet. You can still save this quotation
+                  without one.
                 </Text>
               ) : (
                 <ScrollView
@@ -188,16 +199,16 @@ export default function QuotationForm({
                   contentContainerStyle={styles.clientScrollContent}
                 >
                   <Pressable
-                    onPress={() => updateField('clientId', '')}
+                    onPress={() => updateField("clientId", "")}
                     style={[
                       styles.clientChip,
                       {
                         backgroundColor:
-                          form.clientId === ''
+                          form.clientId === ""
                             ? theme.accent
                             : theme.backgroundElement,
                         borderColor:
-                          form.clientId === '' ? theme.accent : theme.border,
+                          form.clientId === "" ? theme.accent : theme.border,
                       },
                     ]}
                   >
@@ -206,7 +217,9 @@ export default function QuotationForm({
                         styles.chipText,
                         {
                           color:
-                            form.clientId === '' ? '#FFFFFF' : theme.textSecondary,
+                            form.clientId === ""
+                              ? "#FFFFFF"
+                              : theme.textSecondary,
                         },
                       ]}
                     >
@@ -217,7 +230,7 @@ export default function QuotationForm({
                   {clients.map((client) => (
                     <Pressable
                       key={client.id}
-                      onPress={() => updateField('clientId', client.id)}
+                      onPress={() => updateField("clientId", client.id)}
                       style={[
                         styles.clientChip,
                         {
@@ -238,7 +251,7 @@ export default function QuotationForm({
                           {
                             color:
                               form.clientId === client.id
-                                ? '#FFFFFF'
+                                ? "#FFFFFF"
                                 : theme.text,
                           },
                         ]}
@@ -261,7 +274,9 @@ export default function QuotationForm({
                     },
                   ]}
                 >
-                  <Text style={[styles.selectedClientName, { color: theme.text }]}>
+                  <Text
+                    style={[styles.selectedClientName, { color: theme.text }]}
+                  >
                     {selectedClient.name}
                   </Text>
                   {selectedClient.businessName ? (
@@ -275,7 +290,10 @@ export default function QuotationForm({
                     </Text>
                   ) : null}
                   <Text
-                    style={[styles.selectedClientMeta, { color: theme.textSecondary }]}
+                    style={[
+                      styles.selectedClientMeta,
+                      { color: theme.textSecondary },
+                    ]}
                   >
                     {selectedClient.phone}
                   </Text>
@@ -296,7 +314,11 @@ export default function QuotationForm({
                   {form.items.map((item, index) => {
                     const { quantity, unitRate, discountPercent } =
                       parseItemForCalc(item);
-                    const total = calcItemTotal(quantity, unitRate, discountPercent);
+                    const total = calcItemTotal(
+                      quantity,
+                      unitRate,
+                      discountPercent,
+                    );
                     const itemError = errors.items?.[index];
                     const hasError =
                       itemError && Object.keys(itemError).length > 0;
@@ -314,24 +336,33 @@ export default function QuotationForm({
                       >
                         <View style={styles.itemCardMain}>
                           <Text
-                            style={[styles.itemDescription, { color: theme.text }]}
+                            style={[
+                              styles.itemDescription,
+                              { color: theme.text },
+                            ]}
                             numberOfLines={2}
                           >
-                            {item.description || '—'}
+                            {item.description || "—"}
                           </Text>
                           <Text
-                            style={[styles.itemTotal, { color: theme.text }]}
+                            style={[styles.itemTotal, { color: theme.money }]}
                           >
                             {formatINR(total)}
                           </Text>
                         </View>
                         <Text
-                          style={[styles.itemMeta, { color: theme.textSecondary }]}
+                          style={[
+                            styles.itemMeta,
+                            { color: theme.textSecondary },
+                          ]}
                         >
-                          {item.quantity} × {formatINR(Number(item.unitRate) || 0)}
+                          {item.quantity} ×{" "}
+                          <Text style={{ color: theme.money }}>
+                            {formatINR(Number(item.unitRate) || 0)}
+                          </Text>
                           {Number(item.discountPercent) > 0
                             ? ` − ${formatPercent(Number(item.discountPercent))}`
-                            : ''}
+                            : ""}
                         </Text>
                         <View style={styles.itemActions}>
                           <Pressable
@@ -339,7 +370,10 @@ export default function QuotationForm({
                             hitSlop={8}
                           >
                             <Text
-                              style={[styles.itemAction, { color: theme.accent }]}
+                              style={[
+                                styles.itemAction,
+                                { color: theme.accent },
+                              ]}
                             >
                               Edit
                             </Text>
@@ -369,11 +403,12 @@ export default function QuotationForm({
                 style={[
                   styles.addItemBtn,
                   {
-                    borderColor: errors.itemList ? theme.accent : theme.border,
+                    borderColor: errors.itemList ? theme.accent : theme.outline,
+                    backgroundColor: theme.backgroundElement,
                   },
                 ]}
               >
-                <Text style={[styles.addItemText, { color: theme.accent }]}>
+                <Text style={[styles.addItemText, { color: theme.money }]}>
                   + Add line item
                 </Text>
               </Pressable>
@@ -382,16 +417,16 @@ export default function QuotationForm({
             {/* ── Quotation-level discount ─────────────────────────────── */}
             <Section title="Quotation discount" theme={theme}>
               <Text style={[styles.fieldLabel, { color: theme.text }]}>
-                Discount %{' '}
+                Discount %{" "}
                 <Text style={[styles.optional, { color: theme.muted }]}>
                   (Optional — applied to the subtotal)
                 </Text>
               </Text>
               <TextInput
                 value={form.discountPercent}
-                onChangeText={(v) => updateField('discountPercent', v)}
+                onChangeText={(v) => updateField("discountPercent", v)}
                 placeholder="0"
-                placeholderTextColor={theme.muted}
+                placeholderTextColor={theme.placeholder}
                 keyboardType="decimal-pad"
                 style={inputBase(!!errors.discountPercent)}
               />
@@ -427,7 +462,10 @@ export default function QuotationForm({
                   />
                 ) : null}
                 <View
-                  style={[styles.totalsDivider, { backgroundColor: theme.border }]}
+                  style={[
+                    styles.totalsDivider,
+                    { backgroundColor: theme.border },
+                  ]}
                 />
                 <TotalsRow
                   label="Grand total"
@@ -441,16 +479,16 @@ export default function QuotationForm({
             {/* ── Notes ───────────────────────────────────────────────── */}
             <Section title="Notes" theme={theme}>
               <Text style={[styles.fieldLabel, { color: theme.text }]}>
-                Notes{' '}
+                Notes{" "}
                 <Text style={[styles.optional, { color: theme.muted }]}>
                   (Optional — printed on the quotation)
                 </Text>
               </Text>
               <TextInput
                 value={form.notes}
-                onChangeText={(v) => updateField('notes', v)}
+                onChangeText={(v) => updateField("notes", v)}
                 placeholder="Terms, validity period, payment instructions…"
-                placeholderTextColor={theme.muted}
+                placeholderTextColor={theme.placeholder}
                 autoCapitalize="sentences"
                 multiline
                 textAlignVertical="top"
@@ -469,10 +507,10 @@ export default function QuotationForm({
                 style={[
                   styles.formBtn,
                   styles.cancelFormBtn,
-                  { borderColor: theme.border },
+                  { borderColor: theme.outline, backgroundColor: theme.backgroundElement },
                 ]}
               >
-                <Text style={[styles.cancelFormText, { color: theme.text }]}>
+                <Text style={[styles.cancelFormText, { color: theme.accent }]}>
                   Cancel
                 </Text>
               </Pressable>
@@ -547,25 +585,13 @@ function TotalsRow({
   bold?: boolean;
   muted?: boolean;
 }) {
-  const color = muted ? theme.textSecondary : theme.text;
+  const labelColor = muted ? theme.textSecondary : theme.text;
   return (
     <View style={styles.totalsRow}>
-      <Text
-        style={[
-          styles.totalsLabel,
-          { color },
-          bold && styles.totalsBold,
-        ]}
-      >
+      <Text style={[styles.totalsLabel, { color: labelColor }, bold && styles.totalsBold]}>
         {label}
       </Text>
-      <Text
-        style={[
-          styles.totalsValue,
-          { color },
-          bold && styles.totalsBold,
-        ]}
-      >
+      <Text style={[styles.totalsValue, { color: theme.money }, bold && styles.totalsBold]}>
         {value}
       </Text>
     </View>
@@ -584,7 +610,7 @@ const styles = StyleSheet.create({
   heading: {
     fontFamily: Fonts.sans,
     fontSize: 24,
-    fontWeight: '700',
+    fontWeight: "700",
     marginBottom: Spacing.one,
   },
   subheading: {
@@ -599,18 +625,18 @@ const styles = StyleSheet.create({
   sectionTitle: {
     fontFamily: Fonts.sans,
     fontSize: 11,
-    fontWeight: '700',
+    fontWeight: "700",
     letterSpacing: 1.2,
     marginBottom: Spacing.two,
   },
   fieldLabel: {
     fontFamily: Fonts.sans,
     fontSize: 13,
-    fontWeight: '600',
+    fontWeight: "600",
     marginBottom: Spacing.one,
   },
   optional: {
-    fontWeight: '400',
+    fontWeight: "400",
     fontSize: 12,
   },
   hint: {
@@ -621,7 +647,7 @@ const styles = StyleSheet.create({
   input: {
     minHeight: 48,
     borderWidth: 1,
-    borderRadius: 6,
+    borderRadius: 10,
     paddingHorizontal: Spacing.three,
     paddingVertical: Spacing.two,
     fontFamily: Fonts.sans,
@@ -634,7 +660,7 @@ const styles = StyleSheet.create({
   charCount: {
     fontFamily: Fonts.sans,
     fontSize: 11,
-    textAlign: 'right',
+    textAlign: "right",
     marginTop: Spacing.one,
   },
   error: {
@@ -659,18 +685,18 @@ const styles = StyleSheet.create({
   chipText: {
     fontFamily: Fonts.sans,
     fontSize: 13,
-    fontWeight: '500',
+    fontWeight: "500",
   },
   selectedClientCard: {
     borderWidth: 1,
-    borderRadius: 6,
+    borderRadius: 10,
     padding: Spacing.three,
     gap: Spacing.one,
   },
   selectedClientName: {
     fontFamily: Fonts.sans,
     fontSize: 15,
-    fontWeight: '600',
+    fontWeight: "600",
   },
   selectedClientMeta: {
     fontFamily: Fonts.sans,
@@ -682,26 +708,26 @@ const styles = StyleSheet.create({
   },
   itemCard: {
     borderWidth: 1,
-    borderRadius: 8,
+    borderRadius: 14,
     padding: Spacing.three,
   },
   itemCardMain: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'flex-start',
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "flex-start",
     gap: Spacing.two,
     marginBottom: Spacing.one,
   },
   itemDescription: {
     fontFamily: Fonts.sans,
     fontSize: 14,
-    fontWeight: '600',
+    fontWeight: "600",
     flex: 1,
   },
   itemTotal: {
     fontFamily: Fonts.sans,
     fontSize: 14,
-    fontWeight: '700',
+    fontWeight: "700",
   },
   itemMeta: {
     fontFamily: Fonts.sans,
@@ -709,37 +735,37 @@ const styles = StyleSheet.create({
     marginBottom: Spacing.two,
   },
   itemActions: {
-    flexDirection: 'row',
+    flexDirection: "row",
     gap: Spacing.three,
   },
   itemAction: {
     fontFamily: Fonts.sans,
     fontSize: 13,
-    fontWeight: '600',
+    fontWeight: "600",
   },
   addItemBtn: {
     minHeight: 48,
     borderWidth: 1,
-    borderStyle: 'dashed',
-    borderRadius: 6,
-    alignItems: 'center',
-    justifyContent: 'center',
+    borderStyle: "dashed",
+    borderRadius: 10,
+    alignItems: "center",
+    justifyContent: "center",
   },
   addItemText: {
     fontFamily: Fonts.sans,
     fontSize: 14,
-    fontWeight: '600',
+    fontWeight: "600",
   },
   totalsCard: {
     borderWidth: 1,
-    borderRadius: 8,
+    borderRadius: 16,
     padding: Spacing.three,
     marginBottom: Spacing.four,
   },
   totalsRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
     paddingVertical: Spacing.two,
   },
   totalsLabel: {
@@ -751,7 +777,7 @@ const styles = StyleSheet.create({
     fontSize: 14,
   },
   totalsBold: {
-    fontWeight: '700',
+    fontWeight: "700",
     fontSize: 16,
   },
   totalsDivider: {
@@ -759,16 +785,16 @@ const styles = StyleSheet.create({
     marginVertical: Spacing.one,
   },
   formActions: {
-    flexDirection: 'row',
+    flexDirection: "row",
     gap: Spacing.two,
     marginTop: Spacing.two,
   },
   formBtn: {
     flex: 1,
     minHeight: 48,
-    borderRadius: 6,
-    alignItems: 'center',
-    justifyContent: 'center',
+    borderRadius: 10,
+    alignItems: "center",
+    justifyContent: "center",
   },
   cancelFormBtn: {
     borderWidth: 1,
@@ -776,13 +802,13 @@ const styles = StyleSheet.create({
   cancelFormText: {
     fontFamily: Fonts.sans,
     fontSize: 14,
-    fontWeight: '600',
+    fontWeight: "600",
   },
   submitFormText: {
-    color: '#FFFFFF',
+    color: "#FFFFFF",
     fontFamily: Fonts.sans,
     fontSize: 14,
-    fontWeight: '600',
+    fontWeight: "600",
   },
   modalContainer: {
     flex: 1,
