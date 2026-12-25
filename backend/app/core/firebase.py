@@ -1,3 +1,5 @@
+from pathlib import Path
+
 import firebase_admin
 from firebase_admin import credentials
 
@@ -7,6 +9,16 @@ from app.core.config import (
 )
 
 firebase_app = None
+
+
+def get_firebase_service_account_path() -> str:
+    path = Path(FIREBASE_SERVICE_ACCOUNT_PATH)
+    if not path.is_absolute():
+        # config already resolves relative paths, but keep this defensive.
+        from app.core.config import BACKEND_DIR
+
+        path = BACKEND_DIR / path
+    return str(path)
 
 
 def initialize_firebase():
@@ -24,7 +36,7 @@ def initialize_firebase():
     try:
         firebase_app = firebase_admin.get_app()
     except ValueError:
-        credential = credentials.Certificate(FIREBASE_SERVICE_ACCOUNT_PATH)
+        credential = credentials.Certificate(get_firebase_service_account_path())
         firebase_app = firebase_admin.initialize_app(
             credential,
             {"projectId": FIREBASE_PROJECT_ID},

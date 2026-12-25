@@ -4,7 +4,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from app.core.config import APP_NAME, API_PREFIX
+from app.core.config import ALLOWED_ORIGINS, APP_ENV, APP_NAME, API_PREFIX
 from app.core.firebase import initialize_firebase
 from app.db.mongodb import connect_mongodb, close_mongodb
 from app.routers.account import router as account_router
@@ -17,6 +17,10 @@ logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger("quoteflow")
 
 
+def _is_production_env() -> bool:
+    return APP_ENV.strip().lower() == "production"
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     app.state.services = {
@@ -24,23 +28,31 @@ async def lifespan(app: FastAPI):
         "firebase": False,
     }
 
+    mongodb_connected = False
     try:
-        connect_mongodb()
-        app.state.services["mongodb"] = True
-        logger.info("MongoDB connection successful")
-    except Exception:
-        logger.exception("MongoDB connection failed")
+        try:
+            connect_mongodb()
+            app.state.services["mongodb"] = True
+            mongodb_connected = True
+            logger.info("MongoDB connection successful")
+        except Exception:
+            logger.exception("MongoDB connection failed")
+            if _is_production_env():
+                raise
 
-    try:
-        initialize_firebase()
-        app.state.services["firebase"] = True
-        logger.info("Firebase Admin initialization successful")
-    except Exception:
-        logger.exception("Firebase initialization failed")
+        try:
+            initialize_firebase()
+            app.state.services["firebase"] = True
+            logger.info("Firebase Admin initialization successful")
+        except Exception:
+            logger.exception("Firebase initialization failed")
+            if _is_production_env():
+                raise
 
-    yield
-
-    close_mongodb()
+        yield
+    finally:
+        if mongodb_connected:
+            close_mongodb()
 
 
 app = FastAPI(
@@ -51,7 +63,7 @@ app = FastAPI(
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=ALLOWED_ORIGINS,
     allow_credentials=False,
     allow_methods=["*"],
     allow_headers=["*"],
