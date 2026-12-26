@@ -81,6 +81,19 @@ class FakeCollection:
             if self._matches(doc, query):
                 self._apply_update(doc, update)
                 return deepcopy(doc)
+        if upsert:
+            new_doc = {}
+            for k, v in update.get("$setOnInsert", {}).items():
+                new_doc[k] = v
+            for k, v in update.get("$set", {}).items():
+                new_doc[k] = v
+            for k, v in query.items():
+                if not isinstance(v, dict):
+                    new_doc.setdefault(k, v)
+            for k, v in update.get("$inc", {}).items():
+                new_doc[k] = new_doc.get(k, 0) + v
+            self.insert_one(new_doc)
+            return deepcopy(new_doc)
         return None
 
     def _apply_update(self, doc, update):
@@ -112,6 +125,8 @@ class FakeDB:
         self.business_profiles = FakeCollection("business_profiles", self)
         self.bootstrap_requests = FakeCollection("bootstrap_requests", self)
         self.profile_update_requests = FakeCollection("profile_update_requests", self)
+        self.account_delete_requests = FakeCollection("account_delete_requests", self)
+        self.rate_limit_buckets = FakeCollection("rate_limit_buckets", self)
 
 
 @pytest.fixture

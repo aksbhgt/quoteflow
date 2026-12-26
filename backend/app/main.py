@@ -4,7 +4,14 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from app.core.config import ALLOWED_ORIGINS, APP_ENV, APP_NAME, API_PREFIX
+from app.core.config import (
+    ALLOWED_ORIGINS,
+    APP_ENV,
+    APP_NAME,
+    API_PREFIX,
+    MAX_REQUEST_BODY_BYTES,
+)
+from app.core.request_size import RequestBodySizeLimitMiddleware
 from app.core.firebase import initialize_firebase
 from app.db.mongodb import connect_mongodb, close_mongodb
 from app.routers.account import router as account_router
@@ -61,6 +68,12 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
+# Add body-size protection before CORS so CORS remains the outermost wrapper
+# and rejected responses retain configured CORS headers.
+app.add_middleware(
+    RequestBodySizeLimitMiddleware,
+    max_bytes=MAX_REQUEST_BODY_BYTES,
+)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=ALLOWED_ORIGINS,

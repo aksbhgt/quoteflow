@@ -43,3 +43,17 @@ def initialize_firebase():
         )
 
     return firebase_app
+
+
+def disable_firebase_user(uid: str) -> None:
+    """Disable a Firebase user account (idempotent for already-disabled users)."""
+    from firebase_admin import auth as firebase_auth
+
+    firebase_auth.update_user(uid, disabled=True)
+
+
+def revoke_firebase_refresh_tokens(uid: str) -> None:
+    """Revoke refresh tokens so existing sessions cannot mint new ID tokens."""
+    from firebase_admin import auth as firebase_auth
+
+    firebase_auth.revoke_refresh_tokens(uid)

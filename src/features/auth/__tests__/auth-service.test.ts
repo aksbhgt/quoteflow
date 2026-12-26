@@ -1,8 +1,11 @@
+import AsyncStorage from '@react-native-async-storage/async-storage';
+
 import type { BusinessProfile } from '@/features/business-profile/types';
 
 import {
   BusinessProfileVersionConflictError,
   bootstrapBusinessAccount,
+  deleteCurrentAccount,
   exchangeEmailConfirmationCode,
   getExistingBusinessProfile,
   resendVerificationEmail,
@@ -51,12 +54,18 @@ jest.mock('../api-client', () => {
 const mockClearBootstrapRequestId = jest.fn();
 const mockGetBootstrapRequestId = jest.fn();
 const mockSetBootstrapRequestId = jest.fn();
+const mockClearDeleteAccountRequestId = jest.fn();
+const mockGetDeleteAccountRequestId = jest.fn();
+const mockSetDeleteAccountRequestId = jest.fn();
 const mockRandomUUID = jest.fn();
 
 jest.mock('../auth-storage', () => ({
   clearBootstrapRequestId: (...args: unknown[]) => mockClearBootstrapRequestId(...args),
   getBootstrapRequestId: (...args: unknown[]) => mockGetBootstrapRequestId(...args),
   setBootstrapRequestId: (...args: unknown[]) => mockSetBootstrapRequestId(...args),
+  clearDeleteAccountRequestId: (...args: unknown[]) => mockClearDeleteAccountRequestId(...args),
+  getDeleteAccountRequestId: (...args: unknown[]) => mockGetDeleteAccountRequestId(...args),
+  setDeleteAccountRequestId: (...args: unknown[]) => mockSetDeleteAccountRequestId(...args),
 }));
 
 jest.mock('expo-crypto', () => ({
@@ -92,12 +101,16 @@ const remoteProfile = {
   version: 1,
 };
 
-beforeEach(() => {
+beforeEach(async () => {
   jest.clearAllMocks();
+  await AsyncStorage.clear();
   mockRandomUUID.mockReturnValue('request-id-1');
   mockGetBootstrapRequestId.mockResolvedValue(null);
   mockSetBootstrapRequestId.mockResolvedValue(undefined);
   mockClearBootstrapRequestId.mockResolvedValue(undefined);
+  mockGetDeleteAccountRequestId.mockResolvedValue(null);
+  mockSetDeleteAccountRequestId.mockResolvedValue(undefined);
+  mockClearDeleteAccountRequestId.mockResolvedValue(undefined);
   mockGetFirebaseAuth.mockReturnValue({ currentUser: null });
 });
 
@@ -382,19 +395,125 @@ describe('authentication service', () => {
     ).rejects.toBeInstanceOf(BusinessProfileVersionConflictError);
   });
 
-  it('clears account bootstrap state on sign-out', async () => {
+  it('clears local auth and cached business data on sign-out but preserves preferences', async () => {
     const auth = { currentUser: { uid: 'user-1' } };
     mockGetFirebaseAuth.mockReturnValue(auth);
     mockSignOut.mockResolvedValue(undefined);
+
+    await AsyncStorage.multiSet([
+      ['@quoteflow/accounts/user-1/business_profile', JSON.stringify({ ownerName: 'A' })],
+      ['@quoteflow/accounts/user-1/clients', JSON.stringify([{ id: 'c1' }])],
+      ['@quoteflow/accounts/user-2/business_profile', JSON.stringify({ ownerName: 'B' })],
+      ['@quoteflow/business_profile', JSON.stringify({ ownerName: 'Legacy' })],
+      ['@quoteflow/clients', JSON.stringify([{ id: 'legacy' }])],
+      ['@quoteflow/theme-preference', 'dark'],
+    ]);
 
     await signOut('user-1');
 
     expect(mockSignOut).toHaveBeenCalledWith(auth);
     expect(mockClearBootstrapRequestId).toHaveBeenCalledWith('user-1');
+    expect(mockClearDeleteAccountRequestId).toHaveBeenCalledWith('user-1');
+
+    expect(await AsyncStorage.getItem('@quoteflow/accounts/user-1/business_profile')).toBeNull();
+    expect(await AsyncStorage.getItem('@quoteflow/accounts/user-1/clients')).toBeNull();
+    // Legacy global business data is user-specific and must not survive logout.
+    expect(await AsyncStorage.getItem('@quoteflow/business_profile')).toBeNull();
+    expect(await AsyncStorage.getItem('@quoteflow/clients')).toBeNull();
+    // Another account's namespaced cache is not touched by this sign-out.
+    expect(await AsyncStorage.getItem('@quoteflow/accounts/user-2/business_profile')).toBe(
+      JSON.stringify({ ownerName: 'B' })
+    );
+    // Non-user app preference preserved.
+    expect(await AsyncStorage.getItem('@quoteflow/theme-preference')).toBe('dark');
+  });
+
+  it('signs out of Firebase before local cleanup and reports local cleanup failure', async () => {
+    const auth = { currentUser: { uid: 'user-1' } };
+    mockGetFirebaseAuth.mockReturnValue(auth);
+    mockSignOut.mockResolvedValue(undefined);
+    mockClearBootstrapRequestId.mockRejectedValue(new Error('secure store locked'));
+
+    await AsyncStorage.setItem(
+      '@quoteflow/accounts/user-1/business_profile',
+      JSON.stringify({ ownerName: 'A' })
+    );
+
+    await expect(signOut('user-1')).rejects.toThrow(
+      'Signed out, but some local account data could not be cleared.'
+    );
+
+    // Critical: Firebase sign-out happened.
+    expect(mockSignOut).toHaveBeenCalledWith(auth);
+    // Best-effort: still attempted other cleanup.
+    expect(mockClearDeleteAccountRequestId).toHaveBeenCalledWith('user-1');
+    expect(await AsyncStorage.getItem('@quoteflow/accounts/user-1/business_profile')).toBeNull();
   });
 
   it('treats a missing remote profile as null', async () => {
     mockApiRequest.mockRejectedValue(new ApiRequestError(404, 'not found', 'NOT_FOUND'));
     await expect(getExistingBusinessProfile()).resolves.toBeNull();
+  });
+
+  it('closes the account idempotently and clears local authenticated state only after server confirmation', async () => {
+    const auth = { currentUser: { uid: 'user-1' } };
+    mockGetFirebaseAuth.mockReturnValue(auth);
+    mockGetDeleteAccountRequestId.mockResolvedValue('stable-delete-id');
+    mockSignOut.mockResolvedValue(undefined);
+    mockApiRequest.mockResolvedValue({
+      status: 'deleted',
+      account_closed: true,
+      firebase_disabled: true,
+      refresh_tokens_revoked: true,
+    });
+
+    await AsyncStorage.multiSet([
+      ['@quoteflow/accounts/user-1/business_profile', JSON.stringify({ ownerName: 'A' })],
+      ['@quoteflow/business_profile', JSON.stringify({ ownerName: 'Legacy' })],
+      ['@quoteflow/clients', JSON.stringify([{ id: 'legacy-client' }])],
+      ['@quoteflow/theme-preference', 'keep'],
+    ]);
+
+    await expect(deleteCurrentAccount('user-1')).resolves.toBeUndefined();
+
+    expect(mockApiRequest).toHaveBeenCalledWith({
+      path: '/api/account/delete',
+      method: 'POST',
+      idempotencyKey: 'stable-delete-id',
+      body: { confirm: 'DELETE' },
+    });
+    expect(mockClearBootstrapRequestId).toHaveBeenCalledWith('user-1');
+    expect(mockClearDeleteAccountRequestId).toHaveBeenCalledWith('user-1');
+    expect(await AsyncStorage.getItem('@quoteflow/accounts/user-1/business_profile')).toBeNull();
+    expect(await AsyncStorage.getItem('@quoteflow/business_profile')).toBeNull();
+    expect(await AsyncStorage.getItem('@quoteflow/clients')).toBeNull();
+    expect(await AsyncStorage.getItem('@quoteflow/theme-preference')).toBe('keep');
+    expect(mockSignOut).toHaveBeenCalledWith(auth);
+  });
+
+  it('keeps local data and delete request id for retry when server-side deletion fails', async () => {
+    mockGetDeleteAccountRequestId.mockResolvedValue(null);
+    mockApiRequest.mockRejectedValue(new Error('temporary network failure'));
+
+    await AsyncStorage.multiSet([
+      ['@quoteflow/accounts/user-1/business_profile', JSON.stringify({ ownerName: 'A' })],
+      ['@quoteflow/business_profile', JSON.stringify({ ownerName: 'Legacy' })],
+      ['@quoteflow/theme-preference', 'keep'],
+    ]);
+
+    await expect(deleteCurrentAccount('user-1')).rejects.toThrow('temporary network failure');
+
+    expect(mockSetDeleteAccountRequestId).toHaveBeenCalledWith('user-1', 'request-id-1');
+    expect(mockClearDeleteAccountRequestId).not.toHaveBeenCalled();
+    expect(mockClearBootstrapRequestId).not.toHaveBeenCalled();
+    expect(mockSignOut).not.toHaveBeenCalled();
+    // Critical: no local business-data cleanup on failed server-side deletion.
+    expect(await AsyncStorage.getItem('@quoteflow/accounts/user-1/business_profile')).toBe(
+      JSON.stringify({ ownerName: 'A' })
+    );
+    expect(await AsyncStorage.getItem('@quoteflow/business_profile')).toBe(
+      JSON.stringify({ ownerName: 'Legacy' })
+    );
+    expect(await AsyncStorage.getItem('@quoteflow/theme-preference')).toBe('keep');
   });
 });

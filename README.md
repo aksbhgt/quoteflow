@@ -68,11 +68,21 @@ Quick start:
 cd backend
 python3 -m venv .venv
 source .venv/bin/activate
-pip install -r requirements.txt
+pip install -r requirements.lock.txt
 cp .env.example .env
 # Edit backend/.env with local/dev values (never commit real credentials)
 uvicorn app.main:app --reload
 ```
+
+For production deployment on Render, see [`backend/render.yaml`](backend/render.yaml).
+
+## Web / PWA build
+
+```bash
+npx expo export --platform web
+```
+
+Outputs a static SPA/PWA bundle in `dist/` (including `manifest.webmanifest`, `sw.js`, `offline.html`, `_redirects`, and `/privacy`).
 
 ## Environment configuration
 
@@ -104,7 +114,7 @@ source .venv/bin/activate
 MONGODB_TEST_URI="<isolated-test-db-uri>" MONGODB_TEST_DATABASE="<isolated-test-db-name>" python -m pytest -q tests/test_real_mongo_integration.py
 ```
 
-**Warning:** never point integration tests at production or application data.
+**Warning:** use an isolated test database only; the test database name must contain `test`. Never point integration tests at production or application data.
 
 ## Project status
 

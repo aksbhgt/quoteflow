@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { Pressable, StyleSheet, Text, TextInput, View, useColorScheme } from 'react-native';
+import { Link } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { Colors, Fonts, Spacing } from '@/constants/theme';
@@ -198,6 +199,9 @@ export default function SignInScreen() {
         </Pressable>
 
         <LegacyDataRecoveryPanel />
+        <Link href="/privacy" style={styles.privacyLink}>
+          <Text style={[styles.switchModeText, { color: theme.textSecondary }]}>Privacy Policy</Text>
+        </Link>
       </View>
     </SafeAreaView>
   );
@@ -285,5 +289,9 @@ const styles = StyleSheet.create({
   },
   installCardWrap: {
     marginTop: Spacing.two,
+  },
+  privacyLink: {
+    alignSelf: 'center',
+    paddingVertical: Spacing.two,
   },
 });

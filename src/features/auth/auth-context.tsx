@@ -16,6 +16,7 @@ import { cacheBusinessProfile, getBusinessProfile } from '@/features/business-pr
 import {
   bootstrapBusinessAccount,
   businessProfileFromRemote,
+  deleteCurrentAccount,
   exchangeEmailConfirmationCode,
   getExistingBusinessProfile,
   recoverStoredBootstrap,
@@ -26,6 +27,7 @@ import {
   signUp as signUpWithPassword,
   subscribeToAuthUserChanges,
 } from './auth-service';
+import { clearUserLocalBusinessData } from './local-data-cleanup';
 import type { AccountStatus } from './auth-state';
 
 type AuthContextValue = {
@@ -39,6 +41,7 @@ type AuthContextValue = {
   signUp: (email: string, password: string) => Promise<boolean>;
   resendVerificationEmail: (email: string, password: string) => Promise<'sent' | 'already-verified'>;
   signOut: () => Promise<void>;
+  deleteAccount: () => Promise<void>;
   completeBootstrap: (profile: BusinessProfile) => Promise<void>;
   retryBootstrap: () => Promise<void>;
   exchangeConfirmationCode: (code: string) => Promise<void>;
@@ -130,6 +133,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         return;
       }
 
+      const previousUserId =
+        typeof currentUserId === 'string' ? currentUserId : null;
       currentUserId = nextUserId;
       const generation = ++generationRef.current;
       userRef.current = verifiedUser;
@@ -138,6 +143,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setAuthConfigurationError(null);
       setAccountError(null);
       setLocalProfile(null);
+
+      // Defense-in-depth: if auth switches accounts (or drops to signed-out)
+      // outside the explicit signOut/delete flows, clear the previous user's
+      // cached business data so it cannot be exposed on a shared device.
+      if (previousUserId && previousUserId !== nextUserId) {
+        void clearUserLocalBusinessData(previousUserId).catch(() => {
+          // Best-effort; never block the new auth state.
+        });
+      }
 
       if (!verifiedUser) {
         setAccountStatus('checking');
@@ -194,7 +208,25 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const signOut = useCallback(async () => {
     const userId = userRef.current?.uid ?? null;
-    await signOutCurrentUser(userId);
+    try {
+      await signOutCurrentUser(userId);
+    } finally {
+      // Always reset local auth state. Firebase sign-out happens inside
+      // signOutCurrentUser before local cleanup; even if local cleanup fails,
+      // keeping stale in-memory auth state would be unsafe/confusing.
+      generationRef.current += 1;
+      userRef.current = null;
+      setUser(null);
+      setAccountStatus('checking');
+      setAccountError(null);
+      setLocalProfile(null);
+    }
+  }, []);
+
+  const deleteAccount = useCallback(async () => {
+    const userId = userRef.current?.uid ?? null;
+    if (!userId) throw new Error('Sign in before deleting your account.');
+    await deleteCurrentAccount(userId);
     generationRef.current += 1;
     userRef.current = null;
     setUser(null);
@@ -259,6 +291,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       signUp,
       resendVerificationEmail,
       signOut,
+      deleteAccount,
       completeBootstrap,
       retryBootstrap,
       exchangeConfirmationCode,
@@ -275,6 +308,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       signUp,
       resendVerificationEmail,
       signOut,
+      deleteAccount,
       completeBootstrap,
       retryBootstrap,
       exchangeConfirmationCode,

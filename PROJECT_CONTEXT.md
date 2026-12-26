@@ -59,7 +59,7 @@ Supply treatment:
 - Exempt
 - Non-GST
 
-GST calculations and document rules require CA review before public/statutory release.
+Invoices are draft-based in the current release; statutory invoice issuance/finalization is not implemented.
 
 ## V1 boundaries
 - Internet required for backend-synced operations.

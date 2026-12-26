@@ -24,16 +24,20 @@ pytestmark = pytest.mark.skipif(not RUN, reason="MONGODB_TEST_URI/MONGODB_TEST_D
 @pytest.fixture
 def real_db():
     uri = os.environ["MONGODB_TEST_URI"]
-    db_name = os.environ["MONGODB_TEST_DATABASE"]
-    if db_name in {"quoteflow", "prod", "production"}:
-        raise RuntimeError("Refusing to run integration tests against a non-test database name")
+    db_name = os.environ["MONGODB_TEST_DATABASE"].strip()
+    if not db_name or db_name in {"quoteflow", "prod", "production"} or "test" not in db_name.lower():
+        raise RuntimeError(
+            "Refusing to run integration tests: MONGODB_TEST_DATABASE must be an "
+            "isolated test database name containing 'test'"
+        )
     client = MongoClient(uri, serverSelectionTimeoutMS=8000)
     db = client[db_name]
     # clean only test collections
     for name in [
         "accounts","business_profiles","bootstrap_requests","profile_update_requests",
+        "account_delete_requests",
         "clients","client_mutations","quotations","quotation_mutations","quotation_sequences",
-        "invoices","invoice_mutations"
+        "invoices","invoice_mutations","rate_limit_buckets"
     ]:
         db[name].delete_many({})
 
@@ -51,8 +55,9 @@ def real_db():
     yield db
     for name in [
         "accounts","business_profiles","bootstrap_requests","profile_update_requests",
+        "account_delete_requests",
         "clients","client_mutations","quotations","quotation_mutations","quotation_sequences",
-        "invoices","invoice_mutations"
+        "invoices","invoice_mutations","rate_limit_buckets"
     ]:
         db[name].delete_many({})
     client.close()
@@ -231,7 +236,7 @@ def test_concurrent_same_idempotency_key_creates_single_resource_and_record(real
 
 from fastapi.testclient import TestClient
 
-from app.core.auth import get_verified_user
+from app.core.auth import get_verified_user, get_verified_user_for_account_deletion
 from app.db.mongodb import get_database
 from app.main import app as fastapi_app
 
@@ -269,12 +274,13 @@ def _cleanup_marker(real_db, marker: str):
     # Clean only docs created by this test (marker-based).
     for name in [
         "accounts", "business_profiles", "bootstrap_requests", "profile_update_requests",
+        "account_delete_requests",
         "clients", "client_mutations", "quotations", "quotation_mutations", "quotation_sequences",
-        "invoices", "invoice_mutations",
+        "invoices", "invoice_mutations", "rate_limit_buckets",
     ]:
         real_db[name].delete_many({"_test_marker": marker})
     # also clean account/profile records created for test users
-    for name in ["accounts", "business_profiles", "bootstrap_requests", "profile_update_requests"]:
+    for name in ["accounts", "business_profiles", "bootstrap_requests", "profile_update_requests", "account_delete_requests"]:
         real_db[name].delete_many({"firebase_uid": {"$regex": f"^{marker}"}})
     for name in ["clients", "quotations", "invoices", "client_mutations", "quotation_mutations", "invoice_mutations", "quotation_sequences"]:
         real_db[name].delete_many({"account_uid": {"$regex": f"^{marker}"}})
@@ -310,8 +316,8 @@ def _make_invoice_payload(marker: str):
         "notes": marker,
         "terms": None,
         "source_quotation_id": None,
-        "tax_summary": {"grandTotal": 118, "_test_marker": marker},
-        "computed_items": [{"description": f"Svc-{marker}", "lineTotal": 118, "_test_marker": marker}],
+        "tax_summary": {"grandTotal": 118},
+        "computed_items": [{"description": f"Svc-{marker}", "lineTotal": 118}],
     }
 
 
@@ -489,4 +495,460 @@ def test_api_closed_account_cannot_access_or_bootstrap(real_db):
             assert real_db.business_profiles.count_documents({"account_uid": uid}) == 0
     finally:
         fastapi_app.dependency_overrides.clear()
+        _cleanup_marker(real_db, marker)
+
+
+def _seed_account_delete_records(real_db, uid: str, marker: str) -> None:
+    real_db.accounts.insert_one({
+        "firebase_uid": uid,
+        "status": "active",
+        "created_at": "2026-01-01T00:00:00Z",
+        "updated_at": "2026-01-01T00:00:00Z",
+        "_test_marker": marker,
+    })
+    real_db.business_profiles.insert_one({
+        "account_uid": uid,
+        "owner_name": "Owner Secret",
+        "business_name": "Secret Business",
+        "registration_status": "regular",
+        "gstin": "27ABCDE1234F1Z5",
+        "address": "Secret Address",
+        "state_code": "27",
+        "version": 1,
+        "_test_marker": marker,
+    })
+    real_db.bootstrap_requests.insert_one({
+        "firebase_uid": uid,
+        "request_id": f"{marker}-boot",
+        "operation": "bootstrap",
+        "fingerprint": "fp",
+        "response": {"status": "active"},
+        "_test_marker": marker,
+    })
+    real_db.profile_update_requests.insert_one({
+        "firebase_uid": uid,
+        "request_id": f"{marker}-upd",
+        "operation": "update_profile",
+        "resource_id": uid,
+        "fingerprint": "fp",
+        "response": {"id": "profile"},
+        "_test_marker": marker,
+    })
+    real_db.clients.insert_one({
+        "_id": f"{marker}-client",
+        "account_uid": uid,
+        "name": "Acme",
+        "version": 1,
+        "_test_marker": marker,
+    })
+    real_db.quotations.insert_one({
+        "_id": f"{marker}-quote",
+        "account_uid": uid,
+        "quotation_number": "QTN-2026-0001",
+        "status": "draft",
+        "version": 1,
+        "_test_marker": marker,
+    })
+    real_db.invoices.insert_one({
+        "_id": f"{marker}-invoice",
+        "account_uid": uid,
+        "invoice_number": None,
+        "status": "draft",
+        "version": 1,
+        "_test_marker": marker,
+    })
+    real_db.quotation_sequences.insert_one({
+        "account_uid": uid,
+        "year": 2026,
+        "seq": 1,
+        "_test_marker": marker,
+    })
+    for name in ("client_mutations", "quotation_mutations", "invoice_mutations"):
+        real_db[name].insert_one({
+            "account_uid": uid,
+            "request_id": f"{marker}-{name}",
+            "operation": "create",
+            "fingerprint": "fp",
+            "resource_id": "x",
+            "response": {"id": "x"},
+            "_test_marker": marker,
+        })
+
+
+def _patch_firebase(monkeypatch, calls: list, fail_revoke: dict | None = None):
+    state = fail_revoke or {"fail": False}
+
+    def disable(uid):
+        calls.append(("disable", uid))
+
+    def revoke(uid):
+        calls.append(("revoke", uid))
+        if state["fail"]:
+            raise RuntimeError("revoke failed")
+
+    monkeypatch.setattr("app.core.firebase.disable_firebase_user", disable)
+    monkeypatch.setattr("app.core.firebase.revoke_firebase_refresh_tokens", revoke)
+
+
+def test_api_account_delete_closes_anonymizes_and_retains_financial_records(real_db, monkeypatch):
+    marker = f"api-del-{uuid.uuid4()}"
+    uid = f"{marker}-u1"
+    calls: list = []
+    _patch_firebase(monkeypatch, calls)
+    _seed_account_delete_records(real_db, uid, marker)
+    try:
+        with _api_client(real_db) as c:
+            fastapi_app.dependency_overrides[get_verified_user_for_account_deletion] = _as_user(uid)
+            fastapi_app.dependency_overrides[get_verified_user] = _as_user(uid)
+            res = c.post(
+                "/api/account/delete",
+                headers={"Idempotency-Key": f"{marker}-del"},
+                json={"confirm": "DELETE"},
+            )
+        assert res.status_code == 200
+        assert res.json() == {
+            "status": "deleted",
+            "account_closed": True,
+            "firebase_disabled": True,
+            "refresh_tokens_revoked": True,
+        }
+        assert calls == [("disable", uid), ("revoke", uid)]
+
+        account = real_db.accounts.find_one({"firebase_uid": uid})
+        assert account is not None
+        assert account["status"] == "closed"
+        assert account.get("closed_at") is not None
+        assert account.get("deletion_requested_at") is not None
+
+        profile = real_db.business_profiles.find_one({"account_uid": uid})
+        assert profile is not None
+        assert profile["owner_name"] == "Deleted Account"
+        assert profile["business_name"] == "Deleted Account"
+        assert profile["gstin"] is None
+        assert profile["address"] == "Deleted"
+        assert profile["state_code"] == "00"
+        assert profile.get("deleted_at") is not None
+
+        # Financial/statutory records and audit mutation records are preserved.
+        assert real_db.clients.count_documents({"account_uid": uid, "name": "Acme"}) == 1
+        assert real_db.quotations.count_documents({"account_uid": uid, "quotation_number": "QTN-2026-0001"}) == 1
+        assert real_db.invoices.count_documents({"account_uid": uid, "status": "draft"}) == 1
+        assert real_db.quotation_sequences.count_documents({"account_uid": uid, "year": 2026, "seq": 1}) == 1
+        assert real_db.client_mutations.count_documents({"account_uid": uid}) == 1
+        assert real_db.quotation_mutations.count_documents({"account_uid": uid}) == 1
+        assert real_db.invoice_mutations.count_documents({"account_uid": uid}) == 1
+
+        # Non-financial bootstrap/profile-update request records are removed.
+        assert real_db.bootstrap_requests.count_documents({"firebase_uid": uid}) == 0
+        assert real_db.profile_update_requests.count_documents({"firebase_uid": uid}) == 0
+
+        delete_request = real_db.account_delete_requests.find_one({"firebase_uid": uid, "request_id": f"{marker}-del"})
+        assert delete_request is not None
+        assert delete_request["response"]["firebase_disabled"] is True
+        assert delete_request["response"]["refresh_tokens_revoked"] is True
+    finally:
+        fastapi_app.dependency_overrides.clear()
+        _cleanup_marker(real_db, marker)
+
+
+def test_api_account_delete_retries_idempotently_after_partial_failure(real_db, monkeypatch):
+    marker = f"api-del-retry-{uuid.uuid4()}"
+    uid = f"{marker}-u1"
+    calls: list = []
+    state = {"fail": True}
+    _patch_firebase(monkeypatch, calls, state)
+    _seed_account_delete_records(real_db, uid, marker)
+    headers = {"Idempotency-Key": f"{marker}-del"}
+    body = {"confirm": "DELETE"}
+    try:
+        with _api_client(real_db) as c:
+            fastapi_app.dependency_overrides[get_verified_user_for_account_deletion] = _as_user(uid)
+            first = c.post("/api/account/delete", headers=headers, json=body)
+            assert first.status_code == 503
+            assert first.json()["detail"]["code"] == "ACCOUNT_DELETE_TOKEN_REVOKE_FAILED"
+            account = real_db.accounts.find_one({"firebase_uid": uid})
+            assert account is not None and account["status"] == "closed"
+            first_closed_at = account["closed_at"]
+            assert real_db.quotations.count_documents({"account_uid": uid}) == 1
+            assert real_db.invoices.count_documents({"account_uid": uid}) == 1
+
+            state["fail"] = False
+            retry = c.post("/api/account/delete", headers=headers, json=body)
+            assert retry.status_code == 200
+            assert retry.json()["refresh_tokens_revoked"] is True
+
+            # Lost-response style replay: same key returns identical success without side effects.
+            calls_before_replay = list(calls)
+            replay = c.post("/api/account/delete", headers=headers, json=body)
+            assert replay.status_code == 200
+            assert replay.json() == retry.json()
+            assert calls == calls_before_replay
+
+        assert calls.count(("disable", uid)) == 2
+        assert calls.count(("revoke", uid)) == 2
+        account = real_db.accounts.find_one({"firebase_uid": uid})
+        assert account is not None and account["status"] == "closed"
+        assert account["closed_at"] == first_closed_at
+        assert real_db.account_delete_requests.count_documents({"firebase_uid": uid}) == 1
+        delete_request = real_db.account_delete_requests.find_one({"firebase_uid": uid})
+        assert delete_request["response"]["firebase_disabled"] is True
+        assert delete_request["response"]["refresh_tokens_revoked"] is True
+    finally:
+        fastapi_app.dependency_overrides.clear()
+        _cleanup_marker(real_db, marker)
+
+
+def test_api_account_delete_prevents_closed_account_access_and_reactivation(real_db, monkeypatch):
+    marker = f"api-del-closed-{uuid.uuid4()}"
+    uid = f"{marker}-u1"
+    calls: list = []
+    _patch_firebase(monkeypatch, calls)
+    _seed_account_delete_records(real_db, uid, marker)
+    try:
+        with _api_client(real_db) as c:
+            fastapi_app.dependency_overrides[get_verified_user_for_account_deletion] = _as_user(uid)
+            fastapi_app.dependency_overrides[get_verified_user] = _as_user(uid)
+            deleted = c.post(
+                "/api/account/delete",
+                headers={"Idempotency-Key": f"{marker}-del"},
+                json={"confirm": "DELETE"},
+            )
+            assert deleted.status_code == 200
+
+            for response in (
+                c.get("/api/clients"),
+                c.get("/api/quotations"),
+                c.get("/api/invoices"),
+                c.get("/api/business-profile"),
+            ):
+                assert response.status_code == 403
+                assert (response.json().get("detail") or {}).get("code") == "ACCOUNT_CLOSED"
+
+            bootstrap = c.post(
+                "/api/account/bootstrap",
+                headers={"Idempotency-Key": f"{marker}-boot-2"},
+                json={"profile": {
+                    "owner_name": "Owner",
+                    "business_name": "Reactivated Biz",
+                    "registration_status": "unregistered",
+                    "gstin": None,
+                    "address": "Mumbai",
+                    "state_code": "27",
+                }},
+            )
+            assert bootstrap.status_code == 403
+            assert (bootstrap.json().get("detail") or {}).get("code") == "ACCOUNT_CLOSED"
+
+        account = real_db.accounts.find_one({"firebase_uid": uid})
+        assert account is not None and account["status"] == "closed"
+        profile = real_db.business_profiles.find_one({"account_uid": uid})
+        assert profile is not None
+        assert profile["owner_name"] == "Deleted Account"
+        assert profile["business_name"] == "Deleted Account"
+        assert real_db.business_profiles.count_documents({"account_uid": uid}) == 1
+    finally:
+        fastapi_app.dependency_overrides.clear()
+        _cleanup_marker(real_db, marker)
+
+
+def test_api_account_delete_incomplete_replay_recloses_account_and_profile(real_db, monkeypatch):
+    marker = f"api-del-replay-{uuid.uuid4()}"
+    uid = f"{marker}-u1"
+    calls: list = []
+    state = {"fail_disable": True}
+
+    def disable(u):
+        calls.append(("disable", u))
+        if state["fail_disable"]:
+            raise RuntimeError("disable failed")
+
+    monkeypatch.setattr("app.core.firebase.disable_firebase_user", disable)
+    monkeypatch.setattr("app.core.firebase.revoke_firebase_refresh_tokens", lambda u: calls.append(("revoke", u)))
+    _seed_account_delete_records(real_db, uid, marker)
+    try:
+        with _api_client(real_db) as c:
+            fastapi_app.dependency_overrides[get_verified_user_for_account_deletion] = _as_user(uid)
+            headers = {"Idempotency-Key": f"{marker}-del"}
+            body = {"confirm": "DELETE"}
+            first = c.post("/api/account/delete", headers=headers, json=body)
+            assert first.status_code == 503
+            first_closed_at = real_db.accounts.find_one({"firebase_uid": uid})["closed_at"]
+            first_deleted_at = real_db.business_profiles.find_one({"account_uid": uid})["deleted_at"]
+
+            # Simulate a racing bootstrap re-activating account and profile before retry.
+            real_db.accounts.update_one({"firebase_uid": uid}, {"$set": {"status": "active"}})
+            real_db.business_profiles.update_one({"account_uid": uid}, {"$set": {
+                "owner_name": "Owner Secret",
+                "business_name": "Secret Business",
+                "registration_status": "regular",
+                "gstin": "27ABCDE1234F1Z5",
+                "address": "Secret Address",
+                "state_code": "27",
+            }})
+
+            state["fail_disable"] = False
+            retry = c.post("/api/account/delete", headers=headers, json=body)
+            assert retry.status_code == 200
+            assert retry.json() == {
+                "status": "deleted",
+                "account_closed": True,
+                "firebase_disabled": True,
+                "refresh_tokens_revoked": True,
+            }
+
+        account = real_db.accounts.find_one({"firebase_uid": uid})
+        assert account is not None and account["status"] == "closed"
+        assert account["closed_at"] == first_closed_at
+        profile = real_db.business_profiles.find_one({"account_uid": uid})
+        assert profile is not None
+        assert profile["owner_name"] == "Deleted Account"
+        assert profile["gstin"] is None
+        assert profile["deleted_at"] == first_deleted_at
+        assert profile["version"] == 3
+        assert calls.count(("revoke", uid)) == 1
+        assert real_db.account_delete_requests.count_documents({"firebase_uid": uid, "request_id": f"{marker}-del"}) == 1
+    finally:
+        fastapi_app.dependency_overrides.clear()
+        _cleanup_marker(real_db, marker)
+
+
+def test_api_bootstrap_rejects_anonymized_profile_without_active_account(real_db):
+    marker = f"api-boot-placeholder-{uuid.uuid4()}"
+    uid = f"{marker}-u1"
+    real_db.business_profiles.insert_one({
+        "account_uid": uid,
+        "owner_name": "Deleted Account",
+        "business_name": "Deleted Account",
+        "registration_status": "unregistered",
+        "gstin": None,
+        "address": "Deleted",
+        "state_code": "00",
+        "version": 2,
+        "deleted_at": "2026-12-25T00:00:00Z",
+        "_test_marker": marker,
+    })
+    try:
+        with _api_client(real_db) as c:
+            fastapi_app.dependency_overrides[get_verified_user] = _as_user(uid)
+            res = c.post(
+                "/api/account/bootstrap",
+                headers={"Idempotency-Key": f"{marker}-boot"},
+                json={"profile": {
+                    "owner_name": "Owner",
+                    "business_name": "Reactivated Biz",
+                    "registration_status": "unregistered",
+                    "gstin": None,
+                    "address": "Mumbai",
+                    "state_code": "27",
+                }},
+            )
+            assert res.status_code == 403
+            assert res.json()["detail"]["code"] == "ACCOUNT_CLOSED"
+        assert real_db.accounts.count_documents({"firebase_uid": uid}) == 0
+        assert real_db.business_profiles.find_one({"account_uid": uid})["owner_name"] == "Deleted Account"
+    finally:
+        fastapi_app.dependency_overrides.clear()
+        _cleanup_marker(real_db, marker)
+
+
+def test_api_concurrent_same_key_account_delete_creates_one_request_and_preserves_financial_records(real_db, monkeypatch):
+    marker = f"api-del-conc-{uuid.uuid4()}"
+    uid = f"{marker}-u1"
+    calls: list = []
+    _patch_firebase(monkeypatch, calls)
+    _seed_account_delete_records(real_db, uid, marker)
+    barrier = threading.Barrier(2)
+    responses: list = []
+    errors: list[BaseException] = []
+    lock = threading.Lock()
+    headers = {"Idempotency-Key": f"{marker}-del"}
+    body = {"confirm": "DELETE"}
+
+    import app.main as main_mod
+    orig_connect = main_mod.connect_mongodb
+    orig_close = main_mod.close_mongodb
+    orig_init_fb = main_mod.initialize_firebase
+    main_mod.connect_mongodb = lambda: None
+    main_mod.close_mongodb = lambda: None
+    main_mod.initialize_firebase = lambda: None
+    fastapi_app.dependency_overrides[get_database] = lambda: real_db
+    fastapi_app.dependency_overrides[get_verified_user_for_account_deletion] = _as_user(uid)
+    fastapi_app.dependency_overrides[get_verified_user] = _as_user(uid)
+
+    def worker():
+        try:
+            barrier.wait(timeout=20)
+            with TestClient(fastapi_app, raise_server_exceptions=False) as c:
+                resp = c.post("/api/account/delete", headers=headers, json=body)
+                with lock:
+                    responses.append((resp.status_code, resp.json()))
+        except BaseException as exc:
+            with lock:
+                errors.append(exc)
+
+    try:
+        t1 = threading.Thread(target=worker)
+        t2 = threading.Thread(target=worker)
+        t1.start()
+        t2.start()
+        t1.join(timeout=60)
+        t2.join(timeout=60)
+
+        assert not t1.is_alive() and not t2.is_alive(), "Worker thread did not complete"
+        assert not errors, f"Unexpected worker errors: {[repr(e) for e in errors]}"
+        assert len(responses) == 2
+        statuses = [s for s, _ in responses]
+        assert all(s in (200, 409) for s in statuses)
+        assert 200 in statuses
+        ok_bodies = [b for s, b in responses if s == 200]
+        if len(ok_bodies) == 2:
+            assert ok_bodies[0] == ok_bodies[1]
+
+        delete_requests = list(real_db.account_delete_requests.find({"firebase_uid": uid, "request_id": f"{marker}-del"}))
+        assert len(delete_requests) == 1
+        assert delete_requests[0]["response"] == {
+            "status": "deleted",
+            "account_closed": True,
+            "firebase_disabled": True,
+            "refresh_tokens_revoked": True,
+        }
+        accounts = list(real_db.accounts.find({"firebase_uid": uid}))
+        assert len(accounts) == 1 and accounts[0]["status"] == "closed"
+        profile = real_db.business_profiles.find_one({"account_uid": uid})
+        assert profile is not None and profile["owner_name"] == "Deleted Account" and profile["gstin"] is None
+        assert real_db.bootstrap_requests.count_documents({"firebase_uid": uid}) == 0
+        assert real_db.profile_update_requests.count_documents({"firebase_uid": uid}) == 0
+
+        # Financial/statutory records and audit mutations are preserved.
+        assert real_db.clients.count_documents({"account_uid": uid, "name": "Acme"}) == 1
+        assert real_db.quotations.count_documents({"account_uid": uid, "quotation_number": "QTN-2026-0001"}) == 1
+        assert real_db.invoices.count_documents({"account_uid": uid, "status": "draft"}) == 1
+        assert real_db.quotation_sequences.count_documents({"account_uid": uid, "year": 2026, "seq": 1}) == 1
+        for name in ("client_mutations", "quotation_mutations", "invoice_mutations"):
+            assert real_db[name].count_documents({"account_uid": uid}) == 1
+
+        # Firebase disable/revoke are idempotent and bounded by the two workers.
+        assert 1 <= calls.count(("disable", uid)) <= 2
+        assert 1 <= calls.count(("revoke", uid)) <= 2
+
+        with TestClient(fastapi_app, raise_server_exceptions=False) as c:
+            boot = c.post(
+                "/api/account/bootstrap",
+                headers={"Idempotency-Key": f"{marker}-boot-after"},
+                json={"profile": {
+                    "owner_name": "Owner",
+                    "business_name": "Reactivated Biz",
+                    "registration_status": "unregistered",
+                    "gstin": None,
+                    "address": "Mumbai",
+                    "state_code": "27",
+                }},
+            )
+            assert boot.status_code == 403
+            assert boot.json()["detail"]["code"] == "ACCOUNT_CLOSED"
+    finally:
+        fastapi_app.dependency_overrides.clear()
+        main_mod.connect_mongodb = orig_connect
+        main_mod.close_mongodb = orig_close
+        main_mod.initialize_firebase = orig_init_fb
         _cleanup_marker(real_db, marker)

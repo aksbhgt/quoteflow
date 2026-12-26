@@ -104,6 +104,7 @@ class FakeDB:
         self.accounts = FakeCollection()
         self.invoices = FakeCollection()
         self.invoice_mutations = FakeCollection()
+        self.rate_limit_buckets = FakeCollection()
 
 
 @pytest.fixture

@@ -45,6 +45,7 @@ function RootNavigator() {
           <Stack.Protected guard={routeState === "app"}>
             <Stack.Screen name="(app)" />
           </Stack.Protected>
+          <Stack.Screen name="privacy" />
         </Stack>
       )}
     </>

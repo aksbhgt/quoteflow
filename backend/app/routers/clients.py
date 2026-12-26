@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
+import re
 from typing import Any
 
 from bson import ObjectId
@@ -11,10 +12,28 @@ from pymongo.errors import DuplicateKeyError
 
 from app.core.auth import require_active_account
 from app.core.idempotency import ensure_matching_operation, ensure_same_fingerprint, mutation_fingerprint, replay_response
+from app.core.rate_limit import authenticated_rate_limit, ip_rate_limit
 from app.db.mongodb import get_database
 from app.db.transactions import TransactionNotSupportedError, run_in_transaction
 
-router = APIRouter()
+router = APIRouter(dependencies=[Depends(ip_rate_limit), Depends(authenticated_rate_limit)])
+
+
+def _escaped_search_term(q: str | None) -> str | None:
+    if not q:
+        return None
+    cleaned = q.strip()
+    if not cleaned:
+        return None
+    if any(ord(ch) < 32 or ord(ch) == 127 for ch in cleaned):
+        raise HTTPException(
+            status_code=400,
+            detail={
+                "code": "INVALID_SEARCH",
+                "message": "Search query contains invalid control characters.",
+            },
+        )
+    return re.escape(cleaned)
 
 
 def _utc_now() -> datetime:
@@ -133,8 +152,8 @@ def list_clients(
 ) -> dict[str, Any]:
     _ensure_indexes(db)
     query: dict[str, Any] = {"account_uid": user["uid"]}
-    if q and q.strip():
-        term = q.strip()
+    term = _escaped_search_term(q)
+    if term:
         query["$or"] = [
             {"name": {"$regex": term, "$options": "i"}},
             {"phone": {"$regex": term, "$options": "i"}},

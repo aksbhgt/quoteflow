@@ -1,10 +1,11 @@
-fastapi
-uvicorn[standard]
-pydantic-settings
-pymongo
-firebase-admin
-python-dotenv
+# Pinned for reproducible installs (Python 3.12). Update deliberately after verification.
+fastapi==0.168.4
+uvicorn[standard]==0.58.0
+pydantic-settings==2.16.4
+pymongo==4.20.3
+firebase-admin==7.8.0
+python-dotenv==1.2.4
 
 # Tests
-pytest>=8.0
-httpx>=0.27
+pytest==9.2.0
+httpx==0.28.1

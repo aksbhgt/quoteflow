@@ -138,6 +138,7 @@ class FakeDB:
         self.business_profiles = FakeCollection()
         self.bootstrap_requests = FakeCollection()
         self.profile_update_requests = FakeCollection()
+        self.rate_limit_buckets = FakeCollection()
 
 
 @pytest.fixture

@@ -1,0 +1,1 @@
+export const PRIVACY_POLICY_LAST_UPDATED = '2026-12-25';

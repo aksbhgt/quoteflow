@@ -6,6 +6,8 @@ import { useAuth } from '@/features/auth/auth-context';
 import BusinessProfileScreen from '@/features/business-profile/business-profile-screen';
 import LegacyDataRecoveryPanel from '@/features/legacy-data-recovery/legacy-data-recovery-panel';
 import { InstallPwaCard } from '@/features/pwa/install-pwa-card';
+import { DeleteAccountCard } from '@/features/auth/delete-account-card';
+import { Link } from 'expo-router';
 
 export default function SettingsScreen() {
   const scheme = useColorScheme();
@@ -38,6 +40,12 @@ export default function SettingsScreen() {
         <View style={styles.installCardWrap}>
           <InstallPwaCard theme={theme} />
         </View>
+        <View style={styles.installCardWrap}>
+          <DeleteAccountCard theme={theme} />
+        </View>
+        <Link href="/privacy" style={styles.privacyLink}>
+          <Text style={[styles.privacyLinkText, { color: theme.textSecondary }]}>Privacy Policy</Text>
+        </Link>
         {error ? (
           <Text accessibilityRole="alert" style={[styles.error, { color: theme.accent }]}>
             {error}
@@ -86,5 +94,15 @@ const styles = StyleSheet.create({
   },
   installCardWrap: {
     marginBottom: Spacing.two,
+  },
+  privacyLink: {
+    alignSelf: 'center',
+    paddingVertical: Spacing.two,
+    marginBottom: Spacing.one,
+  },
+  privacyLinkText: {
+    fontFamily: Fonts.sans,
+    fontSize: 13,
+    textDecorationLine: 'underline',
   },
 });

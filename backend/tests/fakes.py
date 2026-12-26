@@ -51,19 +51,26 @@ class FakeCollection:
         self.docs = []
     def create_index(self, *args, **kwargs):
         return None
+    def _get_value(self, doc, key):
+        current = doc
+        for part in key.split('.'):
+            if not isinstance(current, dict) or part not in current:
+                return None
+            current = current[part]
+        return current
     def _match(self, doc, query):
         for k, v in query.items():
             if k == '$or':
                 if not any(self._match(doc, cond) for cond in v):
                     return False
                 continue
+            value = self._get_value(doc, k)
             if isinstance(v, dict) and '$regex' in v:
                 import re
-                val = (doc.get(k) or '')
-                if not re.search(v['$regex'], val, re.I):
+                if not re.search(v['$regex'], value or '', re.I):
                     return False
                 continue
-            if doc.get(k) != v:
+            if value != v:
                 return False
         return True
     def find_one(self, query, projection=None, session=None):
@@ -74,11 +81,13 @@ class FakeCollection:
     def find(self, query, session=None):
         return FakeCursor([deepcopy(d) for d in self.docs if self._match(d, query)])
     def insert_one(self, doc, session=None):
-        if self.name.endswith('_mutations') or self.name in ('bootstrap_requests','profile_update_requests'):
+        unique_account_request = self.name.endswith('_mutations')
+        unique_firebase_request = self.name in ('bootstrap_requests', 'profile_update_requests', 'account_delete_requests')
+        if unique_account_request or unique_firebase_request:
             for existing in self.docs:
-                if existing.get('account_uid') == doc.get('account_uid') and existing.get('request_id') == doc.get('request_id'):
+                if unique_account_request and existing.get('account_uid') == doc.get('account_uid') and existing.get('request_id') == doc.get('request_id'):
                     raise DuplicateKeyError('dup')
-                if self.name in ('bootstrap_requests','profile_update_requests') and existing.get('firebase_uid') == doc.get('firebase_uid') and existing.get('request_id') == doc.get('request_id'):
+                if unique_firebase_request and existing.get('firebase_uid') == doc.get('firebase_uid') and existing.get('request_id') == doc.get('request_id'):
                     raise DuplicateKeyError('dup')
         if self.name == 'business_profiles':
             for existing in self.docs:
@@ -144,6 +153,7 @@ class FakeDB:
         self.business_profiles = FakeCollection('business_profiles')
         self.bootstrap_requests = FakeCollection('bootstrap_requests')
         self.profile_update_requests = FakeCollection('profile_update_requests')
+        self.account_delete_requests = FakeCollection('account_delete_requests')
         self.clients = FakeCollection('clients')
         self.client_mutations = FakeCollection('client_mutations')
         self.quotations = FakeCollection('quotations')
@@ -151,3 +161,4 @@ class FakeDB:
         self.quotation_sequences = FakeCollection('quotation_sequences')
         self.invoices = FakeCollection('invoices')
         self.invoice_mutations = FakeCollection('invoice_mutations')
+        self.rate_limit_buckets = FakeCollection('rate_limit_buckets')

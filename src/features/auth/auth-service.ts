@@ -10,6 +10,7 @@ import {
   type User,
 } from 'firebase/auth';
 
+import { clearUserLocalBusinessData } from './local-data-cleanup';
 import type {
   BusinessProfile,
   BusinessProfileFormData,
@@ -18,8 +19,11 @@ import type {
 import { ApiRequestError, authenticatedApiRequest } from './api-client';
 import {
   clearBootstrapRequestId,
+  clearDeleteAccountRequestId,
   getBootstrapRequestId,
+  getDeleteAccountRequestId,
   setBootstrapRequestId,
+  setDeleteAccountRequestId,
 } from './auth-storage';
 import { getFirebaseAuth } from './firebase-client';
 
@@ -316,9 +320,83 @@ export async function exchangeEmailConfirmationCode(code: string): Promise<void>
 
 export async function signOut(userId: string | null): Promise<void> {
   await firebaseSignOut(getFirebaseAuth());
-  if (userId) {
+  if (!userId) return;
+
+  pendingBusinessProfileUpdates.delete(userId);
+
+  // Best-effort local cleanup: attempt every step so one storage failure does
+  // not leave other user-specific data behind. The Firebase session is already
+  // signed out above (critical step), so local residue is defense-in-depth.
+  const errors: string[] = [];
+  try {
     await clearBootstrapRequestId(userId);
-    pendingBusinessProfileUpdates.delete(userId);
+  } catch {
+    errors.push('bootstrap-request-id');
+  }
+  try {
+    await clearDeleteAccountRequestId(userId);
+  } catch {
+    errors.push('delete-request-id');
+  }
+
+  const cleanup = await clearUserLocalBusinessData(userId);
+  errors.push(...cleanup.errors);
+
+  if (errors.length > 0) {
+    throw new Error('Signed out, but some local account data could not be cleared.');
+  }
+}
+
+export async function deleteCurrentAccount(userId: string): Promise<void> {
+  if (!userId) throw new Error('Sign in before deleting your account.');
+
+  let requestId = await getDeleteAccountRequestId(userId);
+  if (!requestId) {
+    requestId = Crypto.randomUUID();
+    await setDeleteAccountRequestId(userId, requestId);
+  }
+
+  const data = await authenticatedApiRequest<unknown>({
+    path: '/api/account/delete',
+    method: 'POST',
+    idempotencyKey: requestId,
+    body: { confirm: 'DELETE' },
+  });
+
+  const ok =
+    isRecord(data) &&
+    data.status === 'deleted' &&
+    data.account_closed === true &&
+    data.firebase_disabled === true &&
+    data.refresh_tokens_revoked === true;
+  if (!ok) {
+    throw new Error('Account deletion returned an invalid response.');
+  }
+
+  // Clear local auth-related state after confirmed server-side closure.
+  // Best-effort: server-side closure already succeeded, so local cleanup failures
+  // must not make a confirmed deletion look failed.
+  pendingBusinessProfileUpdates.delete(userId);
+  try {
+    await clearBootstrapRequestId(userId);
+  } catch {
+    // best-effort
+  }
+  try {
+    await clearDeleteAccountRequestId(userId);
+  } catch {
+    // best-effort
+  }
+  try {
+    await clearUserLocalBusinessData(userId);
+  } catch {
+    // Local cache cleanup is best-effort; server-side closure already succeeded.
+  }
+
+  try {
+    await firebaseSignOut(getFirebaseAuth());
+  } catch {
+    // Token revocation may make local sign-out fail; local state is already cleared.
   }
 }
 

@@ -26,6 +26,9 @@ def connect_mongodb() -> None:
     database.accounts.create_index("firebase_uid", unique=True)
     database.business_profiles.create_index("account_uid", unique=True)
 
+    # Account lifecycle requests (bootstrap/profile updates/deletion). Idempotency-safe.
+    database.account_delete_requests.create_index([("firebase_uid", 1), ("request_id", 1)], unique=True)
+
     # Clients
     database.clients.create_index([("account_uid", 1), ("created_at", -1)])
     database.client_mutations.create_index([("account_uid", 1), ("request_id", 1)], unique=True)
@@ -39,6 +42,9 @@ def connect_mongodb() -> None:
     # Invoices (drafts now; numbering reserved for future issuance)
     database.invoices.create_index([("account_uid", 1), ("created_at", -1)])
     database.invoice_mutations.create_index([("account_uid", 1), ("request_id", 1)], unique=True)
+
+    # Shared API rate-limit buckets (MongoDB-backed; TTL cleanup).
+    database.rate_limit_buckets.create_index("expires_at", expireAfterSeconds=0)
 
 
 def close_mongodb() -> None:

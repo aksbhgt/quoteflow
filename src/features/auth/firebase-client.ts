@@ -1,8 +1,9 @@
-import AsyncStorage from '@react-native-async-storage/async-storage';
 import { FirebaseApp, getApp, getApps, initializeApp } from 'firebase/app';
 import * as FirebaseAuth from 'firebase/auth';
 import type { Auth as FirebaseAuthType } from 'firebase/auth';
 import { Platform } from 'react-native';
+
+import { secureStoreStorage } from './auth-persistence';
 
 type FirebasePublicConfig = {
   apiKey: string;
@@ -32,18 +33,47 @@ const { browserLocalPersistence, inMemoryPersistence } = FirebaseAuth as unknown
   browserLocalPersistence?: import('firebase/auth').Persistence;
   inMemoryPersistence?: import('firebase/auth').Persistence;
 };
-const getReactNativePersistence = (
-  FirebaseAuth as unknown as {
-    getReactNativePersistence: (
-      storage: typeof AsyncStorage
-    ) => FirebaseAuth.Persistence;
-  }
-).getReactNativePersistence;
+const { indexedDBLocalPersistence, getReactNativePersistence } = FirebaseAuth as unknown as {
+  indexedDBLocalPersistence?: import('firebase/auth').Persistence;
+  getReactNativePersistence: (
+    storage: {
+      getItem: (key: string) => Promise<string | null>;
+      setItem: (key: string, value: string) => Promise<void>;
+      removeItem: (key: string) => Promise<void>;
+    }
+  ) => import('firebase/auth').Persistence;
+};
 
 let firebaseApp: FirebaseApp | null = null;
 let firebaseAuth: Auth | null = null;
 
+/**
+ * Test-only override for the Firebase config returned by readFirebaseConfig.
+ * Null in production, so the real environment variables are used. Exposed so
+ * tests can drive config without relying on process.env, which jest-expo locks
+ * as read-only inside isolated module scopes.
+ */
+let _firebaseConfigForTesting: FirebasePublicConfig | null = null;
+
+export function setFirebaseConfigForTesting(config: FirebasePublicConfig | null): void {
+  _firebaseConfigForTesting = config;
+}
+
+/**
+ * Test-only override for the platform read by getFirebaseAuth. Null in
+ * production, so the real Platform.OS is used. Exposed so tests can drive the
+ * native vs. web persistence branch without relying on jest-expo's Platform
+ * mocking, which is unreliable in isolated module scopes.
+ */
+let _platformOSForTesting: string | null = null;
+
+export function setPlatformOSForTesting(os: string | null): void {
+  _platformOSForTesting = os;
+}
+
 function readFirebaseConfig(): FirebasePublicConfig {
+  if (_firebaseConfigForTesting) return _firebaseConfigForTesting;
+
   const apiKey = process.env.EXPO_PUBLIC_FIREBASE_API_KEY;
   const authDomain = process.env.EXPO_PUBLIC_FIREBASE_AUTH_DOMAIN;
   const projectId = process.env.EXPO_PUBLIC_FIREBASE_PROJECT_ID;
@@ -87,11 +117,21 @@ export function getFirebaseAuth(): Auth {
   if (firebaseAuth) return firebaseAuth;
 
   const app = getFirebaseApp();
-  if (Platform.OS === 'web') {
+  const platformOS = _platformOSForTesting ?? Platform.OS;
+  if (platformOS === 'web') {
+    // Prefer IndexedDB persistence over localStorage on web. IndexedDB is
+    // same-origin and is not exposed via document.cookie, but it does NOT
+    // prevent token theft through XSS: any JavaScript running on the origin
+    // (including an injected XSS payload) can read IndexedDB. Browser-side
+    // storage is never a trust boundary; treat the ID token as accessible to
+    // same-origin JavaScript.
+    // See DEVELOPMENT_STATUS.md and the vault Decisions.md for the full caveat.
     try {
-      firebaseAuth = browserLocalPersistence
-        ? initializeAuth(app, { persistence: browserLocalPersistence })
-        : initializeAuth(app);
+      firebaseAuth = indexedDBLocalPersistence
+        ? initializeAuth(app, { persistence: indexedDBLocalPersistence })
+        : browserLocalPersistence
+          ? initializeAuth(app, { persistence: browserLocalPersistence })
+          : initializeAuth(app);
     } catch (error) {
       if (isAlreadyInitializedError(error)) {
         firebaseAuth = getAuth(app);
@@ -115,9 +155,11 @@ export function getFirebaseAuth(): Auth {
     return firebaseAuth;
   }
 
+  // Native: encrypted SecureStore-backed persistence. AsyncStorage is
+  // intentionally NOT used, since it stores data unencrypted at rest.
   try {
     firebaseAuth = initializeAuth(app, {
-      persistence: getReactNativePersistence(AsyncStorage),
+      persistence: getReactNativePersistence(secureStoreStorage),
     });
   } catch (error) {
     // During reloads Fast Refresh can retain module state; if auth was already
@@ -135,4 +177,20 @@ export function getFirebaseAuth(): Auth {
   }
 
   return firebaseAuth;
+}
+
+/**
+ * Initialize Firebase Auth (and its persistence adapter) so that the
+ * persistence layer is ready before authentication state is consumed.
+ *
+ * Safe to call multiple times: after the first initialization it returns the
+ * existing Auth instance. Call this at app root before consuming auth state
+ * (e.g. before subscribing to onAuthStateChanged) to guarantee the SecureStore
+ * / IndexedDB persistence adapter is wired up before any read or write.
+ *
+ * On native this uses the encrypted SecureStore adapter; on web it uses
+ * IndexedDB (with browserLocalPersistence then in-memory fallbacks).
+ */
+export function initializeAuthPersistence(): Auth {
+  return getFirebaseAuth();
 }

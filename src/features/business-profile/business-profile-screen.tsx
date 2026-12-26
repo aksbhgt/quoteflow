@@ -94,7 +94,7 @@ export default function BusinessProfileScreen() {
     return () => {
       active = false;
     };
-  }, [reloadToken, userId]);
+  }, [reloadToken, syncLocalProfile, userId]);
 
   async function handleSave(data: BusinessProfileFormData) {
     if (!user || profileVersion === null) {

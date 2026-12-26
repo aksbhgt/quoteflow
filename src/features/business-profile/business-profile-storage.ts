@@ -176,3 +176,9 @@ export async function updateBusinessProfile(
 
   return profile;
 }
+
+export async function clearBusinessProfileForAccount(userId: string): Promise<void> {
+  if (!userId) return;
+  const prefix = `@quoteflow/accounts/${encodeURIComponent(userId)}/`;
+  await AsyncStorage.removeItem(accountStorageKey(prefix, BUSINESS_PROFILE_KEY));
+}

@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import math
 from datetime import datetime, timezone
+import re
 from typing import Any, Literal
 
 from bson import ObjectId
@@ -11,10 +13,28 @@ from pymongo.errors import DuplicateKeyError
 
 from app.core.auth import require_active_account
 from app.core.idempotency import ensure_matching_operation, ensure_same_fingerprint, mutation_fingerprint, replay_response
+from app.core.rate_limit import authenticated_rate_limit, ip_rate_limit
 from app.db.mongodb import get_database
 from app.db.transactions import TransactionNotSupportedError, run_in_transaction
 
-router = APIRouter()
+router = APIRouter(dependencies=[Depends(ip_rate_limit), Depends(authenticated_rate_limit)])
+
+
+def _escaped_search_term(q: str | None) -> str | None:
+    if not q:
+        return None
+    cleaned = q.strip()
+    if not cleaned:
+        return None
+    if any(ord(ch) < 32 or ord(ch) == 127 for ch in cleaned):
+        raise HTTPException(
+            status_code=400,
+            detail={
+                "code": "INVALID_SEARCH",
+                "message": "Search query contains invalid control characters.",
+            },
+        )
+    return re.escape(cleaned)
 
 QuotationStatus = Literal["draft", "sent", "accepted", "declined", "expired"]
 
@@ -31,14 +51,26 @@ def _ensure_indexes(db: Any) -> None:
 
 
 def _round2(value: float) -> float:
-    return round((value + 1e-9) * 100) / 100
+    # Match the frontend's Math.round(value * 100) / 100 semantics for
+    # nonnegative monetary values, including binary-float half-cent edges.
+    scaled = value * 100
+    if scaled >= 0:
+        return math.floor(scaled + 0.5) / 100
+    return math.ceil(scaled - 0.5) / 100
+
+
+MAX_LINE_ITEMS = 100
+MAX_QUANTITY = 10_000_000
+MAX_UNIT_RATE = 10_00_00_000
+MAX_DESCRIPTION_LENGTH = 300
+MAX_NOTES_LENGTH = 1000
 
 
 class QuotationItemPayload(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    description: str = Field(min_length=1, max_length=500)
-    quantity: float = Field(gt=0)
-    unit_rate: float = Field(ge=0)
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+    description: str = Field(min_length=1, max_length=MAX_DESCRIPTION_LENGTH)
+    quantity: float = Field(gt=0, le=MAX_QUANTITY)
+    unit_rate: float = Field(ge=0, le=MAX_UNIT_RATE)
     discount_percent: float = Field(default=0, ge=0, le=100)
 
     @field_validator("description")
@@ -50,12 +82,38 @@ class QuotationItemPayload(BaseModel):
         return cleaned
 
 
+class QuotationClientSnapshotPayload(BaseModel):
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+    name: str = Field(min_length=1, max_length=100)
+    business_name: str | None = Field(default=None, max_length=150)
+    phone: str = Field(min_length=1, max_length=20)
+    email: str | None = Field(default=None, max_length=254)
+    billing_address: str | None = Field(default=None, max_length=500)
+    gstin: str | None = Field(default=None, max_length=15)
+
+    @field_validator("name", "phone")
+    @classmethod
+    def strip_required(cls, value: str) -> str:
+        cleaned = value.strip()
+        if not cleaned:
+            raise ValueError("Client snapshot name and phone are required.")
+        return cleaned
+
+    @field_validator("business_name", "email", "billing_address", "gstin")
+    @classmethod
+    def normalize_optional(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        cleaned = value.strip()
+        return cleaned or None
+
+
 class QuotationPayload(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    client_id: str | None = None
-    client_snapshot: dict[str, Any] | None = None
-    items: list[QuotationItemPayload] = Field(min_length=1)
-    notes: str | None = Field(default=None, max_length=2000)
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+    client_id: str | None = Field(default=None, max_length=64)
+    client_snapshot: QuotationClientSnapshotPayload | None = None
+    items: list[QuotationItemPayload] = Field(min_length=1, max_length=MAX_LINE_ITEMS)
+    notes: str | None = Field(default=None, max_length=MAX_NOTES_LENGTH)
     discount_percent: float = Field(default=0, ge=0, le=100)
 
     @field_validator("client_id")
@@ -73,30 +131,6 @@ class QuotationPayload(BaseModel):
             return None
         cleaned = value.strip()
         return cleaned or None
-
-    @field_validator("client_snapshot")
-    @classmethod
-    def validate_snapshot(cls, value: dict[str, Any] | None) -> dict[str, Any] | None:
-        if value is None:
-            return None
-        allowed = {"name", "business_name", "phone", "email", "billing_address", "gstin"}
-        extra = set(value.keys()) - allowed
-        if extra:
-            raise ValueError(f"Unknown client snapshot fields: {sorted(extra)}")
-        out: dict[str, Any] = {}
-        for key in allowed:
-            v = value.get(key)
-            if v is None:
-                out[key] = None
-            elif isinstance(v, str):
-                out[key] = v.strip() or None
-            else:
-                raise ValueError("Client snapshot values must be strings or null.")
-        if not out.get("name"):
-            raise ValueError("Client snapshot name is required.")
-        if not out.get("phone"):
-            raise ValueError("Client snapshot phone is required.")
-        return out
 
 
 class CreateQuotationRequest(BaseModel):
@@ -207,8 +241,8 @@ def list_quotations(q: str | None = Query(default=None, max_length=120), status:
     query: dict[str, Any] = {"account_uid": user["uid"]}
     if status:
         query["status"] = status
-    if q and q.strip():
-        term = q.strip()
+    term = _escaped_search_term(q)
+    if term:
         query["$or"] = [{"quotation_number": {"$regex": term, "$options": "i"}}, {"client_snapshot.name": {"$regex": term, "$options": "i"}}, {"client_snapshot.business_name": {"$regex": term, "$options": "i"}}]
     docs = list(db.quotations.find(query).sort("created_at", -1))
     return {"items": [_doc_to_response(doc) for doc in docs]}
@@ -236,7 +270,8 @@ def create_quotation(payload: CreateQuotationRequest, idempotency_key: str | Non
         totals = _compute_totals(items, payload.quotation.discount_percent)
         now = _utc_now()
         quotation_number = _next_quotation_number(db, uid, session=session)
-        doc = {"account_uid": uid, "quotation_number": quotation_number, "status": "draft", "client_id": client_id, "client_snapshot": payload.quotation.client_snapshot, "items": items, "notes": payload.quotation.notes, "subtotal": totals["subtotal"], "discount_percent": payload.quotation.discount_percent, "discount_amount": totals["discount_amount"], "grand_total": totals["grand_total"], "version": 1, "created_at": now, "updated_at": now}
+        snapshot = payload.quotation.client_snapshot.model_dump() if payload.quotation.client_snapshot else None
+        doc = {"account_uid": uid, "quotation_number": quotation_number, "status": "draft", "client_id": client_id, "client_snapshot": snapshot, "items": items, "notes": payload.quotation.notes, "subtotal": totals["subtotal"], "discount_percent": payload.quotation.discount_percent, "discount_amount": totals["discount_amount"], "grand_total": totals["grand_total"], "version": 1, "created_at": now, "updated_at": now}
         result = db.quotations.insert_one(doc, session=session)
         doc["_id"] = result.inserted_id
         response = _doc_to_response(doc)
@@ -286,7 +321,8 @@ def update_quotation(quotation_id: str, payload: UpdateQuotationRequest, idempot
         items = _compute_items(payload.quotation.items)
         totals = _compute_totals(items, payload.quotation.discount_percent)
         now = _utc_now()
-        updated = db.quotations.find_one_and_update({"_id": current["_id"], "account_uid": uid, "version": payload.expected_version, "status": "draft"}, {"$set": {"client_id": client_id, "client_snapshot": payload.quotation.client_snapshot, "items": items, "notes": payload.quotation.notes, "subtotal": totals["subtotal"], "discount_percent": payload.quotation.discount_percent, "discount_amount": totals["discount_amount"], "grand_total": totals["grand_total"], "updated_at": now}, "$inc": {"version": 1}}, return_document=ReturnDocument.AFTER, session=session)
+        snapshot = payload.quotation.client_snapshot.model_dump() if payload.quotation.client_snapshot else None
+        updated = db.quotations.find_one_and_update({"_id": current["_id"], "account_uid": uid, "version": payload.expected_version, "status": "draft"}, {"$set": {"client_id": client_id, "client_snapshot": snapshot, "items": items, "notes": payload.quotation.notes, "subtotal": totals["subtotal"], "discount_percent": payload.quotation.discount_percent, "discount_amount": totals["discount_amount"], "grand_total": totals["grand_total"], "updated_at": now}, "$inc": {"version": 1}}, return_document=ReturnDocument.AFTER, session=session)
         if not updated:
             latest = _get_owned(db, uid, quotation_id, session=session)
             _assert_mutable(latest)

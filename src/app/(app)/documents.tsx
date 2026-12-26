@@ -47,8 +47,7 @@ import {
   businessProfileFormDataFromRemote,
   getExistingBusinessProfile,
 } from '@/features/auth/auth-service';
-import { getClientApiErrorMessage } from '@/features/clients/client-storage';
-import { getClients } from '@/features/clients/client-storage';
+import { getClientApiErrorMessage, getClients } from '@/features/clients/client-storage';
 import type { Client } from '@/features/clients/types';
 import {
   convertQuotationWithBusinessProfile,

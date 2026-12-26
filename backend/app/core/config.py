@@ -18,6 +18,34 @@ FIREBASE_SERVICE_ACCOUNT_PATH = os.getenv(
     "./secrets/firebase-service-account.json",
 )
 
+
+def _positive_int_env(name: str, default: int) -> int:
+    raw = os.getenv(name)
+    if raw is None or not raw.strip():
+        return default
+    try:
+        value = int(raw.strip())
+    except ValueError as exc:
+        raise RuntimeError(f"{name} must be a positive integer.") from exc
+    if value <= 0:
+        raise RuntimeError(f"{name} must be a positive integer.")
+    return value
+
+
+# Shared MongoDB-backed API abuse controls.
+RATE_LIMIT_AUTHENTICATED_MAX_REQUESTS = _positive_int_env(
+    "RATE_LIMIT_AUTHENTICATED_MAX_REQUESTS", 120
+)
+RATE_LIMIT_UNAUTHENTICATED_MAX_REQUESTS = _positive_int_env(
+    "RATE_LIMIT_UNAUTHENTICATED_MAX_REQUESTS", 60
+)
+RATE_LIMIT_WINDOW_SECONDS = _positive_int_env("RATE_LIMIT_WINDOW_SECONDS", 60)
+# Optional: only enable behind a trusted proxy that sets/overwrites this header.
+RATE_LIMIT_CLIENT_IP_HEADER = os.getenv("RATE_LIMIT_CLIENT_IP_HEADER", "").strip().lower()
+
+# Maximum accepted request body size in bytes.
+MAX_REQUEST_BODY_BYTES = _positive_int_env("MAX_REQUEST_BODY_BYTES", 512_000)
+
 if not Path(FIREBASE_SERVICE_ACCOUNT_PATH).is_absolute():
     FIREBASE_SERVICE_ACCOUNT_PATH = str(
         BACKEND_DIR / FIREBASE_SERVICE_ACCOUNT_PATH

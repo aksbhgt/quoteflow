@@ -1,23 +1,25 @@
 from __future__ import annotations
 
+import math
 from datetime import datetime, timezone
 from typing import Any, Literal
 
 from bson import ObjectId
 from fastapi import APIRouter, Depends, Header, HTTPException, Query
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import AliasChoices, BaseModel, ConfigDict, Field, field_validator, model_validator
 from pymongo import ReturnDocument
 from pymongo.errors import DuplicateKeyError
 
 from app.core.auth import require_active_account
 from app.core.idempotency import ensure_matching_operation, ensure_same_fingerprint, mutation_fingerprint, replay_response
+from app.core.rate_limit import authenticated_rate_limit, ip_rate_limit
 from app.db.mongodb import get_database
 from app.db.transactions import TransactionNotSupportedError, run_in_transaction
 
-router = APIRouter()
+router = APIRouter(dependencies=[Depends(ip_rate_limit), Depends(authenticated_rate_limit)])
 
 InvoiceStatus = Literal["draft"]
-DocumentType = Literal["tax_invoice", "bill_of_supply"]
+DocumentType = Literal["tax_invoice", "bill_of_supply", "non_gst_invoice"]
 
 
 def _utc_now() -> datetime:
@@ -52,15 +54,28 @@ def _load_mutation(db: Any, uid: str, request_id: str, *, session=None) -> dict[
     return db.invoice_mutations.find_one({"account_uid": uid, "request_id": request_id}, session=session)
 
 
+MAX_LINE_ITEMS = 100
+MAX_QUANTITY = 10_000_000
+MAX_UNIT_RATE = 10_00_00_000
+MAX_ITEM_DESCRIPTION_LENGTH = 300
+MAX_NOTES_LENGTH = 1000
+MAX_TERMS_LENGTH = 1000
+MAX_MONETARY_VALUE = 1_000_000_000_000_000
+
+PERMITTED_GST_RATES = {
+    0.0, 0.1, 0.25, 1.0, 1.5, 3.0, 5.0, 6.0, 7.5, 12.0, 18.0, 28.0,
+}
+
+
 class InvoiceItemPayload(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    description: str = Field(min_length=1, max_length=500)
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+    description: str = Field(min_length=1, max_length=MAX_ITEM_DESCRIPTION_LENGTH)
     hsn_sac: str | None = Field(default=None, max_length=20)
-    quantity: float = Field(gt=0)
-    unit_rate: float = Field(ge=0)
+    quantity: float = Field(gt=0, le=MAX_QUANTITY)
+    unit_rate: float = Field(ge=0, le=MAX_UNIT_RATE)
     discount_percent: float = Field(default=0, ge=0, le=100)
     supply_treatment: Literal["taxable", "exempt", "nil_rated", "non_gst"] = "taxable"
-    gst_rate_percent: float = Field(default=0, ge=0)
+    gst_rate_percent: float = Field(default=0, ge=0, le=28)
 
     @field_validator("description")
     @classmethod
@@ -78,21 +93,138 @@ class InvoiceItemPayload(BaseModel):
         cleaned = value.strip()
         return cleaned or None
 
+    @model_validator(mode="after")
+    def validate_gst(self):
+        if self.gst_rate_percent not in PERMITTED_GST_RATES:
+            raise ValueError("GST rate is not permitted.")
+        if self.supply_treatment != "taxable" and self.gst_rate_percent != 0:
+            raise ValueError("GST rate must be zero for non-taxable supplies.")
+        return self
+
+
+class InvoiceClientSnapshotPayload(BaseModel):
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+    name: str = Field(min_length=1, max_length=100)
+    businessName: str | None = Field(
+        default=None,
+        max_length=150,
+        validation_alias=AliasChoices("businessName", "business_name"),
+    )
+    phone: str = Field(min_length=1, max_length=20)
+    email: str | None = Field(default=None, max_length=254)
+    billingAddress: str | None = Field(
+        default=None,
+        max_length=500,
+        validation_alias=AliasChoices("billingAddress", "billing_address"),
+    )
+    gstin: str | None = Field(default=None, max_length=15)
+
+    @field_validator("name", "phone")
+    @classmethod
+    def strip_required(cls, value: str) -> str:
+        cleaned = value.strip()
+        if not cleaned:
+            raise ValueError("Client snapshot name and phone are required.")
+        return cleaned
+
+    @field_validator("businessName", "email", "billingAddress", "gstin")
+    @classmethod
+    def normalize_optional(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        cleaned = value.strip()
+        return cleaned or None
+
+
+class InvoiceSupplierSnapshotPayload(BaseModel):
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+    name: str | None = Field(default=None, max_length=120)
+    businessName: str | None = Field(default=None, max_length=160)
+    gstin: str | None = Field(default=None, max_length=15)
+    address: str | None = Field(default=None, max_length=500)
+    stateCode: str = Field(min_length=2, max_length=2)
+    # Bounded legacy supplier fields accepted for backwards compatibility.
+    supplierType: str | None = Field(default=None, max_length=40)
+    pan: str | None = Field(default=None, max_length=20)
+    stateName: str | None = Field(default=None, max_length=100)
+    billingAddress: str | None = Field(default=None, max_length=500)
+    email: str | None = Field(default=None, max_length=254)
+    phone: str | None = Field(default=None, max_length=20)
+    logoUri: str | None = Field(default=None, max_length=1000)
+
+    @field_validator("stateCode")
+    @classmethod
+    def validate_state_code(cls, value: str) -> str:
+        cleaned = value.strip()
+        if len(cleaned) != 2 or not cleaned.isdigit():
+            raise ValueError("Supplier state code must be a 2-digit code.")
+        return cleaned
+
+    @field_validator(
+        "name",
+        "businessName",
+        "gstin",
+        "address",
+        "supplierType",
+        "pan",
+        "stateName",
+        "billingAddress",
+        "email",
+        "phone",
+        "logoUri",
+    )
+    @classmethod
+    def normalize_optional(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        cleaned = value.strip()
+        return cleaned or None
+
+
+class InvoiceTaxSummaryPayload(BaseModel):
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+    taxableTotal: float | None = Field(default=None, ge=0, le=MAX_MONETARY_VALUE)
+    totalCgst: float | None = Field(default=None, ge=0, le=MAX_MONETARY_VALUE)
+    totalSgst: float | None = Field(default=None, ge=0, le=MAX_MONETARY_VALUE)
+    totalIgst: float | None = Field(default=None, ge=0, le=MAX_MONETARY_VALUE)
+    totalTax: float | None = Field(default=None, ge=0, le=MAX_MONETARY_VALUE)
+    grandTotal: float | None = Field(default=None, ge=0, le=MAX_MONETARY_VALUE)
+
+
+class InvoiceComputedItemPayload(BaseModel):
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+    id: str | None = Field(default=None, max_length=64)
+    description: str | None = Field(default=None, max_length=MAX_ITEM_DESCRIPTION_LENGTH)
+    hsnSac: str | None = Field(default=None, max_length=20)
+    quantity: float | None = Field(default=None, ge=0, le=MAX_QUANTITY)
+    unitRate: float | None = Field(default=None, ge=0, le=MAX_UNIT_RATE)
+    discountPercent: float | None = Field(default=None, ge=0, le=100)
+    supplyTreatment: Literal["taxable", "exempt", "nil_rated", "non_gst"] | None = None
+    gstRatePercent: float | None = Field(default=None, ge=0, le=28)
+    taxableValue: float | None = Field(default=None, ge=0, le=MAX_MONETARY_VALUE)
+    taxAmount: float | None = Field(default=None, ge=0, le=MAX_MONETARY_VALUE)
+    cgst: float | None = Field(default=None, ge=0, le=MAX_MONETARY_VALUE)
+    sgst: float | None = Field(default=None, ge=0, le=MAX_MONETARY_VALUE)
+    igst: float | None = Field(default=None, ge=0, le=MAX_MONETARY_VALUE)
+    lineTotal: float | None = Field(default=None, ge=0, le=MAX_MONETARY_VALUE)
+
 
 class InvoicePayload(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
     document_type: DocumentType = "tax_invoice"
-    client_id: str | None = None
-    client_snapshot: dict[str, Any] | None = None
-    supplier_snapshot: dict[str, Any]
-    place_of_supply: str = Field(min_length=1, max_length=10)
-    is_inter_state: bool = False
-    items: list[InvoiceItemPayload] = Field(min_length=1)
-    notes: str | None = Field(default=None, max_length=2000)
-    terms: str | None = Field(default=None, max_length=2000)
-    source_quotation_id: str | None = None
-    tax_summary: dict[str, Any]
-    computed_items: list[dict[str, Any]]
+    client_id: str | None = Field(default=None, max_length=64)
+    client_snapshot: InvoiceClientSnapshotPayload | None = None
+    supplier_snapshot: InvoiceSupplierSnapshotPayload
+    place_of_supply: str = Field(min_length=2, max_length=2)
+    is_inter_state: bool | None = None
+    items: list[InvoiceItemPayload] = Field(min_length=1, max_length=MAX_LINE_ITEMS)
+    notes: str | None = Field(default=None, max_length=MAX_NOTES_LENGTH)
+    terms: str | None = Field(default=None, max_length=MAX_TERMS_LENGTH)
+    source_quotation_id: str | None = Field(default=None, max_length=64)
+    tax_summary: InvoiceTaxSummaryPayload | None = None
+    computed_items: list[InvoiceComputedItemPayload] | None = Field(
+        default=None, max_length=MAX_LINE_ITEMS
+    )
 
     @field_validator("client_id", "source_quotation_id")
     @classmethod
@@ -106,8 +238,8 @@ class InvoicePayload(BaseModel):
     @classmethod
     def strip_place(cls, value: str) -> str:
         cleaned = value.strip()
-        if not cleaned:
-            raise ValueError("Place of supply is required.")
+        if len(cleaned) != 2 or not cleaned.isdigit():
+            raise ValueError("Place of supply must be a 2-digit code.")
         return cleaned
 
     @field_validator("notes", "terms")
@@ -117,25 +249,6 @@ class InvoicePayload(BaseModel):
             return None
         cleaned = value.strip()
         return cleaned or None
-
-    @field_validator("client_snapshot", "supplier_snapshot", "tax_summary")
-    @classmethod
-    def ensure_dict(cls, value: dict[str, Any] | None) -> dict[str, Any] | None:
-        if value is None:
-            return None
-        if not isinstance(value, dict):
-            raise ValueError("Must be an object.")
-        return value
-
-    @field_validator("computed_items")
-    @classmethod
-    def ensure_items(cls, value: list[dict[str, Any]]) -> list[dict[str, Any]]:
-        if not value:
-            raise ValueError("At least one item is required.")
-        for item in value:
-            if not isinstance(item, dict):
-                raise ValueError("Items must be objects.")
-        return value
 
 
 class CreateInvoiceDraftRequest(BaseModel):
@@ -147,6 +260,167 @@ class UpdateInvoiceDraftRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     expected_version: int = Field(ge=1)
     invoice: InvoicePayload
+
+
+def _round2(value: float) -> float:
+    # Match the frontend's Math.round(value * 100) / 100 semantics for
+    # nonnegative monetary values, including binary-float half-cent edges.
+    scaled = value * 100
+    if scaled >= 0:
+        return math.floor(scaled + 0.5) / 100
+    return math.ceil(scaled - 0.5) / 100
+
+
+def _financial_error(message: str) -> HTTPException:
+    return HTTPException(
+        status_code=422,
+        detail={"code": "INVALID_FINANCIAL_DATA", "message": message},
+    )
+
+
+def _amounts_match(provided: float | None, computed: float) -> bool:
+    return provided is None or abs(float(provided) - float(computed)) <= 0.009
+
+
+def _compute_and_validate_invoice_financials(
+    payload: InvoicePayload, *, now_ms: int
+) -> tuple[bool, list[dict[str, Any]], dict[str, float]]:
+    is_inter_state = (
+        payload.supplier_snapshot.stateCode != payload.place_of_supply
+    )
+    if (
+        payload.is_inter_state is not None
+        and payload.is_inter_state != is_inter_state
+    ):
+        raise _financial_error(
+            "is_inter_state does not match supplier state and place of supply."
+        )
+
+    computed_items: list[dict[str, Any]] = []
+    for index, item in enumerate(payload.items):
+        taxable_value = _round2(
+            item.quantity
+            * item.unit_rate
+            * (1 - item.discount_percent / 100)
+        )
+        if item.supply_treatment == "taxable":
+            tax_amount = _round2(taxable_value * item.gst_rate_percent / 100)
+            if is_inter_state:
+                cgst = 0.0
+                sgst = 0.0
+                igst = tax_amount
+            else:
+                cgst = _round2(tax_amount / 2)
+                sgst = _round2(tax_amount - cgst)
+                igst = 0.0
+        else:
+            tax_amount = 0.0
+            cgst = 0.0
+            sgst = 0.0
+            igst = 0.0
+        line_total = _round2(taxable_value + tax_amount)
+        computed_items.append(
+            {
+                "id": f"{now_ms}-{index}",
+                "description": item.description,
+                "hsnSac": item.hsn_sac,
+                "quantity": item.quantity,
+                "unitRate": item.unit_rate,
+                "discountPercent": item.discount_percent,
+                "supplyTreatment": item.supply_treatment,
+                "gstRatePercent": item.gst_rate_percent,
+                "taxableValue": taxable_value,
+                "taxAmount": tax_amount,
+                "cgst": cgst,
+                "sgst": sgst,
+                "igst": igst,
+                "lineTotal": line_total,
+            }
+        )
+
+    taxable_total = _round2(sum(i["taxableValue"] for i in computed_items))
+    total_cgst = _round2(sum(i["cgst"] for i in computed_items))
+    total_sgst = _round2(sum(i["sgst"] for i in computed_items))
+    total_igst = _round2(sum(i["igst"] for i in computed_items))
+    total_tax = _round2(total_cgst + total_sgst + total_igst)
+    grand_total = _round2(taxable_total + total_tax)
+    tax_summary = {
+        "taxableTotal": taxable_total,
+        "totalCgst": total_cgst,
+        "totalSgst": total_sgst,
+        "totalIgst": total_igst,
+        "totalTax": total_tax,
+        "grandTotal": grand_total,
+    }
+
+    if payload.tax_summary is not None:
+        for field, computed_value in tax_summary.items():
+            if not _amounts_match(getattr(payload.tax_summary, field), computed_value):
+                raise _financial_error(
+                    f"Provided tax_summary.{field} does not match server-calculated totals."
+                )
+
+    if payload.computed_items is not None:
+        if len(payload.computed_items) != len(computed_items):
+            raise _financial_error(
+                "computed_items must match the number of line items."
+            )
+        for provided, computed in zip(payload.computed_items, computed_items):
+            if provided.description is not None and provided.description.strip() != computed["description"]:
+                raise _financial_error("computed_items description does not match line item.")
+            if provided.hsnSac is not None and (provided.hsnSac.strip() or None) != computed["hsnSac"]:
+                raise _financial_error("computed_items HSN/SAC does not match line item.")
+            if provided.supplyTreatment is not None and provided.supplyTreatment != computed["supplyTreatment"]:
+                raise _financial_error("computed_items supply treatment does not match line item.")
+            for field in (
+                "quantity",
+                "unitRate",
+                "discountPercent",
+                "gstRatePercent",
+                "taxableValue",
+                "taxAmount",
+                "cgst",
+                "sgst",
+                "igst",
+                "lineTotal",
+            ):
+                if not _amounts_match(getattr(provided, field), computed[field]):
+                    raise _financial_error(
+                        f"Provided computed_items.{field} does not match server-calculated values."
+                    )
+
+    return is_inter_state, computed_items, tax_summary
+
+
+def _validate_invoice_references(
+    db: Any, uid: str, payload: InvoicePayload, *, session=None
+) -> None:
+    if payload.client_id:
+        if not ObjectId.is_valid(payload.client_id) or not db.clients.find_one(
+            {"_id": ObjectId(payload.client_id), "account_uid": uid},
+            {"_id": 1},
+            session=session,
+        ):
+            raise HTTPException(
+                status_code=400,
+                detail={
+                    "code": "INVALID_CLIENT",
+                    "message": "Selected client was not found.",
+                },
+            )
+    if payload.source_quotation_id:
+        if not ObjectId.is_valid(payload.source_quotation_id) or not db.quotations.find_one(
+            {"_id": ObjectId(payload.source_quotation_id), "account_uid": uid},
+            {"_id": 1},
+            session=session,
+        ):
+            raise HTTPException(
+                status_code=400,
+                detail={
+                    "code": "INVALID_SOURCE_QUOTATION",
+                    "message": "Source quotation was not found.",
+                },
+            )
 
 
 def _get_owned(db: Any, uid: str, invoice_id: str, *, session=None) -> dict[str, Any]:
@@ -198,6 +472,10 @@ def create_invoice_draft(payload: CreateInvoiceDraftRequest, idempotency_key: st
     request_id = _require_idempotency_key(idempotency_key)
     uid = user["uid"]
     _ensure_indexes(db)
+    now_ms = int(_utc_now().timestamp() * 1000)
+    is_inter_state, computed_items, tax_summary = _compute_and_validate_invoice_financials(
+        payload.invoice, now_ms=now_ms
+    )
     fingerprint = mutation_fingerprint(operation="create", payload=payload.invoice.model_dump(mode="json"))
     existing = _load_mutation(db, uid, request_id)
     if existing:
@@ -207,8 +485,15 @@ def create_invoice_draft(payload: CreateInvoiceDraftRequest, idempotency_key: st
         existing = _load_mutation(db, uid, request_id, session=session)
         if existing:
             return replay_response(existing, operation="create", fingerprint=fingerprint)
+        _validate_invoice_references(db, uid, payload.invoice, session=session)
         now = _utc_now()
-        doc = {"account_uid": uid, "invoice_number": None, "financial_year": None, "status": "draft", "document_type": payload.invoice.document_type, "supplier_snapshot": payload.invoice.supplier_snapshot, "client_id": payload.invoice.client_id, "client_snapshot": payload.invoice.client_snapshot, "place_of_supply": payload.invoice.place_of_supply, "is_inter_state": payload.invoice.is_inter_state, "items": payload.invoice.computed_items, "tax_summary": payload.invoice.tax_summary, "notes": payload.invoice.notes, "terms": payload.invoice.terms, "source_quotation_id": payload.invoice.source_quotation_id, "version": 1, "created_at": now, "updated_at": now, "finalized_at": None, "cancelled_at": None}
+        supplier_snapshot = payload.invoice.supplier_snapshot.model_dump()
+        client_snapshot = (
+            payload.invoice.client_snapshot.model_dump()
+            if payload.invoice.client_snapshot is not None
+            else None
+        )
+        doc = {"account_uid": uid, "invoice_number": None, "financial_year": None, "status": "draft", "document_type": payload.invoice.document_type, "supplier_snapshot": supplier_snapshot, "client_id": payload.invoice.client_id, "client_snapshot": client_snapshot, "place_of_supply": payload.invoice.place_of_supply, "is_inter_state": is_inter_state, "items": computed_items, "tax_summary": tax_summary, "notes": payload.invoice.notes, "terms": payload.invoice.terms, "source_quotation_id": payload.invoice.source_quotation_id, "version": 1, "created_at": now, "updated_at": now, "finalized_at": None, "cancelled_at": None}
         result = db.invoices.insert_one(doc, session=session)
         doc["_id"] = result.inserted_id
         response = _doc_to_response(doc)
@@ -235,6 +520,10 @@ def update_invoice_draft(invoice_id: str, payload: UpdateInvoiceDraftRequest, id
     request_id = _require_idempotency_key(idempotency_key)
     uid = user["uid"]
     _ensure_indexes(db)
+    now_ms = int(_utc_now().timestamp() * 1000)
+    is_inter_state, computed_items, tax_summary = _compute_and_validate_invoice_financials(
+        payload.invoice, now_ms=now_ms
+    )
     fingerprint = mutation_fingerprint(operation="update", resource_id=invoice_id, expected_version=payload.expected_version, payload=payload.invoice.model_dump(mode="json"))
     existing = _load_mutation(db, uid, request_id)
     if existing:
@@ -251,8 +540,15 @@ def update_invoice_draft(invoice_id: str, payload: UpdateInvoiceDraftRequest, id
             if latest:
                 return replay_response(latest, operation="update", resource_id=invoice_id, fingerprint=fingerprint)
             raise HTTPException(status_code=409, detail={"code": "VERSION_CONFLICT", "message": "The invoice version is stale."})
+        _validate_invoice_references(db, uid, payload.invoice, session=session)
         now = _utc_now()
-        updated = db.invoices.find_one_and_update({"_id": current["_id"], "account_uid": uid, "version": payload.expected_version, "status": "draft"}, {"$set": {"document_type": payload.invoice.document_type, "supplier_snapshot": payload.invoice.supplier_snapshot, "client_id": payload.invoice.client_id, "client_snapshot": payload.invoice.client_snapshot, "place_of_supply": payload.invoice.place_of_supply, "is_inter_state": payload.invoice.is_inter_state, "items": payload.invoice.computed_items, "tax_summary": payload.invoice.tax_summary, "notes": payload.invoice.notes, "terms": payload.invoice.terms, "source_quotation_id": payload.invoice.source_quotation_id, "updated_at": now}, "$inc": {"version": 1}}, return_document=ReturnDocument.AFTER, session=session)
+        supplier_snapshot = payload.invoice.supplier_snapshot.model_dump()
+        client_snapshot = (
+            payload.invoice.client_snapshot.model_dump()
+            if payload.invoice.client_snapshot is not None
+            else None
+        )
+        updated = db.invoices.find_one_and_update({"_id": current["_id"], "account_uid": uid, "version": payload.expected_version, "status": "draft"}, {"$set": {"document_type": payload.invoice.document_type, "supplier_snapshot": supplier_snapshot, "client_id": payload.invoice.client_id, "client_snapshot": client_snapshot, "place_of_supply": payload.invoice.place_of_supply, "is_inter_state": is_inter_state, "items": computed_items, "tax_summary": tax_summary, "notes": payload.invoice.notes, "terms": payload.invoice.terms, "source_quotation_id": payload.invoice.source_quotation_id, "updated_at": now}, "$inc": {"version": 1}}, return_document=ReturnDocument.AFTER, session=session)
         if not updated:
             latest = _get_owned(db, uid, invoice_id, session=session)
             _assert_draft(latest)
