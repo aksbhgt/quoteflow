@@ -241,6 +241,7 @@ export default function BusinessProfileScreen({ footer }: Props) {
             registration={REGISTRATION_LABELS[profile.registrationStatus]}
             gstin={profile.gstin}
             state={`${stateName} (${profile.stateCode})`}
+            address={profile.address}
           />
         </Reveal>
 

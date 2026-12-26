@@ -45,8 +45,8 @@ export default function Root({ children }: PropsWithChildren) {
         <meta property="og:image" content="https://www.quotefloww.tech/og-image.png" />
         <meta property="og:image:secure_url" content="https://www.quotefloww.tech/og-image.png" />
         <meta property="og:image:type" content="image/png" />
-        <meta property="og:image:width" content="1200" />
-        <meta property="og:image:height" content="630" />
+        <meta property="og:image:width" content="2688" />
+        <meta property="og:image:height" content="1512" />
         <meta property="og:image:alt" content="QuoteFlow — professional quotations and GST-ready invoice drafts" />
         <meta property="og:url" content="https://www.quotefloww.tech/" />
         <meta property="og:type" content="website" />

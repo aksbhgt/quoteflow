@@ -3,19 +3,19 @@ export type PwaInstallUiState =
   | 'installed'
   | 'native-prompt'
   | 'ios-instructions'
-  | 'android-fallback';
+  | 'manual';
 
 export function getPwaInstallUiState(input: {
   isSupportedPlatform: boolean;
   installed: boolean;
   canPrompt: boolean;
   showIosInstructions: boolean;
-  showAndroidFallback: boolean;
 }): PwaInstallUiState {
   if (!input.isSupportedPlatform) return 'hidden';
   if (input.installed) return 'installed';
   if (input.canPrompt) return 'native-prompt';
   if (input.showIosInstructions) return 'ios-instructions';
-  if (input.showAndroidFallback) return 'android-fallback';
-  return 'hidden';
+  // Web platform but no native prompt available (desktop/unsupported browser):
+  // show manual install instructions instead of hiding the action.
+  return 'manual';
 }

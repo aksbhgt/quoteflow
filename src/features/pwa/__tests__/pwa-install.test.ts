@@ -65,53 +65,50 @@ describe('PWA install card visibility/state', () => {
         installed: false,
         canPrompt: true,
         showIosInstructions: false,
-        showAndroidFallback: false,
       })
     ).toBe('native-prompt');
   });
 
-  it('shows Android fallback instructions when native prompt is unavailable', () => {
+  it('shows manual instructions when web platform is supported but no native prompt is available', () => {
     expect(
       getPwaInstallUiState({
         isSupportedPlatform: true,
         installed: false,
         canPrompt: false,
         showIosInstructions: false,
-        showAndroidFallback: true,
       })
-    ).toBe('android-fallback');
+    ).toBe('manual');
   });
 
-  it('shows installed state and hides install actions when already installed', () => {
+  it('shows iOS instructions when on iOS Safari', () => {
+    expect(
+      getPwaInstallUiState({
+        isSupportedPlatform: true,
+        installed: false,
+        canPrompt: false,
+        showIosInstructions: true,
+      })
+    ).toBe('ios-instructions');
+  });
+
+  it('shows installed state when already installed', () => {
     expect(
       getPwaInstallUiState({
         isSupportedPlatform: true,
         installed: true,
         canPrompt: false,
         showIosInstructions: false,
-        showAndroidFallback: false,
       })
     ).toBe('installed');
   });
 
-  it('hides on unsupported platforms or when no supported install path exists', () => {
+  it('hides on unsupported platforms', () => {
     expect(
       getPwaInstallUiState({
         isSupportedPlatform: false,
         installed: false,
         canPrompt: false,
         showIosInstructions: true,
-        showAndroidFallback: true,
-      })
-    ).toBe('hidden');
-
-    expect(
-      getPwaInstallUiState({
-        isSupportedPlatform: true,
-        installed: false,
-        canPrompt: false,
-        showIosInstructions: false,
-        showAndroidFallback: false,
       })
     ).toBe('hidden');
   });

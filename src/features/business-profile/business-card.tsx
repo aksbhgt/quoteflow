@@ -10,6 +10,10 @@ type Props = {
   registration: string;
   gstin: string | null;
   state: string;
+  address?: string;
+  phone?: string | null;
+  email?: string | null;
+  website?: string | null;
 };
 
 /** Business-card summary of the saved profile. Everything is visible without hover. */
