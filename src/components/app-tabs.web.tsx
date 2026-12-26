@@ -8,6 +8,7 @@ import {
 } from "expo-router/ui";
 import type { ComponentProps } from "react";
 import { Pressable, StyleSheet, useWindowDimensions, View } from "react-native";
+import Animated, { FadeIn, LinearTransition } from "react-native-reanimated";
 
 import { MaxContentWidth, Spacing, Surfaces } from "@/constants/theme";
 
@@ -59,18 +60,20 @@ export function TabButton({ children, isFocused, ...props }: TabButtonProps) {
       aria-selected={isFocused}
       style={({ pressed }) => [styles.tabButton, pressed && styles.pressed]}
     >
-      <ThemedView
-        type={isFocused ? "accent" : "backgroundElement"}
-        style={[styles.tabButtonView, !isFocused && styles.tabIdle]}
-      >
-        <ThemedText
-          type="small"
-          themeColor={isFocused ? "backgroundElement" : "textSecondary"}
-          numberOfLines={1}
+      <Animated.View layout={LinearTransition.springify().damping(20).stiffness(180)}>
+        <ThemedView
+          type={isFocused ? "accent" : "backgroundElement"}
+          style={[styles.tabButtonView, !isFocused && styles.tabIdle]}
         >
-          {children}
-        </ThemedText>
-      </ThemedView>
+          <ThemedText
+            type="small"
+            themeColor={isFocused ? "backgroundElement" : "textSecondary"}
+            numberOfLines={1}
+          >
+            {children}
+          </ThemedText>
+        </ThemedView>
+      </Animated.View>
     </Pressable>
   );
 }
@@ -86,7 +89,7 @@ export function CustomTabList(props: TabListProps) {
         style={[styles.innerContainer, width < 600 && styles.innerNarrow]}
       >
         {width >= 600 && (
-          <View style={styles.brandLockup}>
+          <Animated.View entering={FadeIn.duration(250)} style={styles.brandLockup}>
             <BrandLogo size={24} />
             <ThemedText
               type="smallBold"
@@ -95,10 +98,12 @@ export function CustomTabList(props: TabListProps) {
             >
               QuoteFlow
             </ThemedText>
-          </View>
+          </Animated.View>
         )}
 
-        {props.children}
+        <Animated.View style={styles.tabsRow} layout={LinearTransition.springify().damping(22).stiffness(170)}>
+          {props.children}
+        </Animated.View>
       </ThemedView>
     </View>
   );
@@ -133,6 +138,12 @@ const styles = StyleSheet.create({
   innerNarrow: {
     paddingHorizontal: Spacing.two,
     gap: Spacing.one,
+  },
+  tabsRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: Spacing.two,
+    flexGrow: 1,
   },
   tabButton: {
     flexGrow: 1,
