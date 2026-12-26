@@ -110,7 +110,7 @@ const styles = StyleSheet.create({
     borderColor: 'rgba(255,255,255,0.2)',
   },
   business: { color: '#FFFFFF', fontFamily: Fonts.sans, fontSize: 22, fontWeight: '700' },
-  owner: { color: '#FFFFFF', opacity: 0.85, fontFamily: Fonts.sans, fontSize: 13, marginTop: 2 },
+  owner: { color: '#FFFFFF', opacity: 0.85, fontFamily: Fonts.sans, fontSize: 13, marginTop: 8 },
   caption: {
     color: '#FFFFFF',
     opacity: 0.75,

@@ -832,6 +832,23 @@ function DocumentsScreen() {
               ) : null}
             </View>
           </ScrollView>
+        <ShareFallbackModal
+          sharePayload={shareFallback}
+          theme={theme}
+          onClose={() => setShareFallback(null)}
+          onDownloadPdf={() => {
+            if (!shareFallback) return;
+            const payload = shareFallback;
+            setShareFallback(null);
+            void runDocumentAction('save', {
+              html: pendingFallbackHtml,
+              filename: payload.filename,
+              title: payload.title,
+              text: payload.text,
+              pdfBytes: payload.pdfBytes ?? new Uint8Array(),
+            });
+          }}
+        />
         </View>
       );
     }
