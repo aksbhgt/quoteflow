@@ -1,9 +1,24 @@
 import { useState } from 'react';
-import { Pressable, StyleSheet, Text, TextInput, View, useColorScheme } from 'react-native';
+import {
+  ActivityIndicator,
+  KeyboardAvoidingView,
+  Platform,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
+  useColorScheme,
+} from 'react-native';
 import { Link } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
-import { Colors, Fonts, Spacing } from '@/constants/theme';
+import { AmbientBackground } from '@/components/ui/ambient-background';
+import { BrandLogo } from '@/components/brand-logo';
+import { Reveal } from '@/components/ui/motion';
+import { PasswordField } from '@/components/ui/password-field';
+import { Colors, Fonts, Spacing, Surfaces } from '@/constants/theme';
 import LegacyDataRecoveryPanel from '@/features/legacy-data-recovery/legacy-data-recovery-panel';
 import { InstallPwaCard } from '@/features/pwa/install-pwa-card';
 
@@ -82,17 +97,29 @@ export default function SignInScreen() {
 
   return (
     <SafeAreaView style={[styles.safeArea, { backgroundColor: theme.background }]}>
-      <View style={styles.container}>
-        <Text style={[styles.brand, { color: theme.text }]}>quoteflow.</Text>
+      <AmbientBackground />
+      <KeyboardAvoidingView
+        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        style={styles.flex}>
+      <ScrollView contentContainerStyle={styles.container} keyboardShouldPersistTaps="handled">
+        <Reveal>
+        <View style={styles.brandRow}>
+          <BrandLogo size={44} />
+          <Text style={[styles.brand, { color: theme.accent }]}>quoteflow.</Text>
+        </View>
         <Text style={[styles.title, { color: theme.text }]}>{title}</Text>
         <Text style={[styles.description, { color: theme.textSecondary }]}>
           Sign in to access your business workspace.
         </Text>
 
+        </Reveal>
+
         <View style={styles.installCardWrap}>
           <InstallPwaCard theme={theme} />
         </View>
 
+        <Reveal index={1}>
+        <View dataSet={{ qf: 'glass' }} style={styles.formCard}>
         <Text style={[styles.label, { color: theme.text }]}>Email</Text>
         <TextInput
           accessibilityLabel="Email"
@@ -116,15 +143,14 @@ export default function SignInScreen() {
         />
 
         <Text style={[styles.label, { color: theme.text }]}>Password</Text>
-        <TextInput
+        <PasswordField
           accessibilityLabel="Password"
           autoCapitalize="none"
           autoComplete={mode === 'sign-up' ? 'new-password' : 'current-password'}
           onChangeText={setPassword}
           onSubmitEditing={() => void submit()}
-          placeholder="Password"
+          placeholder={mode === 'sign-up' ? 'Create a password' : 'Enter your password'}
           placeholderTextColor={theme.placeholder}
-          secureTextEntry
           style={[
             styles.input,
             {
@@ -161,6 +187,7 @@ export default function SignInScreen() {
             styles.primaryButton,
             { backgroundColor: theme.accent, opacity: busy ? 0.7 : 1 },
           ]}>
+          {busy ? <ActivityIndicator color="#FFFFFF" size="small" /> : null}
           <Text style={styles.primaryButtonText}>
             {busy
               ? 'Please wait...'
@@ -198,11 +225,15 @@ export default function SignInScreen() {
           </Text>
         </Pressable>
 
+        </View>
+        </Reveal>
+
         <LegacyDataRecoveryPanel />
         <Link href="/privacy" style={styles.privacyLink}>
           <Text style={[styles.switchModeText, { color: theme.textSecondary }]}>Privacy Policy</Text>
         </Link>
-      </View>
+      </ScrollView>
+      </KeyboardAvoidingView>
     </SafeAreaView>
   );
 }
@@ -211,11 +242,21 @@ const styles = StyleSheet.create({
   safeArea: {
     flex: 1,
   },
+  flex: {
+    flex: 1,
+  },
+  formCard: {
+    ...Surfaces.glass,
+    ...Surfaces.raised,
+    borderRadius: 24,
+    padding: Spacing.four,
+    marginTop: Spacing.three,
+  },
   container: {
     width: '100%',
     maxWidth: 480,
     alignSelf: 'center',
-    flex: 1,
+    flexGrow: 1,
     justifyContent: 'center',
     paddingHorizontal: Spacing.three,
     paddingVertical: Spacing.four,
@@ -229,8 +270,7 @@ const styles = StyleSheet.create({
   brand: {
     fontFamily: Fonts.sans,
     fontSize: 24,
-    fontWeight: '700',
-  },
+    fontWeight: '700', color: Colors.light.accent, },
   title: {
     fontFamily: Fonts.sans,
     fontSize: 28,
@@ -252,11 +292,11 @@ const styles = StyleSheet.create({
   input: {
     minHeight: 50,
     borderWidth: 1,
-    borderRadius: 10,
     paddingHorizontal: Spacing.three,
     fontFamily: Fonts.sans,
     fontSize: 16,
     marginBottom: Spacing.three,
+    borderRadius: 14,
   },
   message: {
     fontFamily: Fonts.sans,
@@ -266,10 +306,12 @@ const styles = StyleSheet.create({
   },
   primaryButton: {
     minHeight: 50,
-    borderRadius: 10,
     alignItems: 'center',
     justifyContent: 'center',
     marginTop: Spacing.one,
+    borderRadius: 14,
+    flexDirection: 'row',
+    gap: Spacing.two,
   },
   primaryButtonText: {
     color: '#FFFFFF',

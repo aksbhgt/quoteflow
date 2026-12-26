@@ -104,6 +104,8 @@ class FakeDB:
         self.accounts = FakeCollection()
         self.invoices = FakeCollection()
         self.invoice_mutations = FakeCollection()
+        self.invoice_sequences = FakeCollection()
+        self.invoice_audit_logs = FakeCollection()
         self.rate_limit_buckets = FakeCollection()
 
 
@@ -177,3 +179,102 @@ def test_invoice_draft_idempotency_and_conflict(client, fake_db):
 
     r = client.put(f"/api/invoices/{r1.json()['id']}", headers={"Idempotency-Key": "u2"}, json={"expected_version": 99, "invoice": INVOICE_PAYLOAD})
     assert r.status_code == 409
+
+
+def test_invoice_finalization_sequential_numbering_immutability_and_audit(client, fake_db):
+    app.dependency_overrides[get_verified_user] = as_user("u1")
+    d1 = client.post("/api/invoices", headers={"Idempotency-Key": "c1"}, json={"invoice": INVOICE_PAYLOAD}).json()
+    d2 = client.post("/api/invoices", headers={"Idempotency-Key": "c2"}, json={"invoice": INVOICE_PAYLOAD}).json()
+
+    # Finalize first draft
+    f1 = client.post(
+        f"/api/invoices/{d1['id']}/finalize",
+        headers={"Idempotency-Key": "fin-1"},
+        json={"expected_version": 1, "registration_status": "regular"},
+    )
+    assert f1.status_code == 200
+    inv1 = f1.json()
+    assert inv1["status"] == "finalized"
+    assert inv1["invoice_number"].startswith("INV-")
+    assert inv1["invoice_number"].endswith("-0001")
+    assert inv1["financial_year"] is not None
+    assert inv1["finalized_at"] is not None
+    assert inv1["version"] == 2
+
+    # Idempotent retry replays exact response without advancing sequence
+    f1_retry = client.post(
+        f"/api/invoices/{d1['id']}/finalize",
+        headers={"Idempotency-Key": "fin-1"},
+        json={"expected_version": 1, "registration_status": "regular"},
+    )
+    assert f1_retry.status_code == 200
+    assert f1_retry.json() == inv1
+
+    # Duplicate/concurrent finalization attempt with new key is rejected
+    f1_dup = client.post(
+        f"/api/invoices/{d1['id']}/finalize",
+        headers={"Idempotency-Key": "fin-1-dup"},
+        json={"expected_version": 1},
+    )
+    assert f1_dup.status_code == 409
+    assert f1_dup.json()["detail"]["code"] == "IMMUTABLE_INVOICE"
+
+    # Finalize second draft -> sequential -0002
+    f2 = client.post(
+        f"/api/invoices/{d2['id']}/finalize",
+        headers={"Idempotency-Key": "fin-2"},
+        json={"expected_version": 1},
+    )
+    assert f2.status_code == 200
+    assert f2.json()["invoice_number"].endswith("-0002")
+
+    # Finalized invoice cannot be edited or deleted
+    edit_res = client.put(
+        f"/api/invoices/{d1['id']}",
+        headers={"Idempotency-Key": "edit-final"},
+        json={"expected_version": 2, "invoice": {**INVOICE_PAYLOAD, "notes": "tamper"}},
+    )
+    assert edit_res.status_code == 409
+    del_res = client.delete(f"/api/invoices/{d1['id']}?expected_version=2", headers={"Idempotency-Key": "del-final"})
+    assert del_res.status_code == 409
+
+    # Cancel finalized invoice retains number
+    cancel_res = client.post(
+        f"/api/invoices/{d1['id']}/cancel",
+        headers={"Idempotency-Key": "can-1"},
+        json={"expected_version": 2},
+    )
+    assert cancel_res.status_code == 200
+    assert cancel_res.json()["status"] == "cancelled"
+    assert cancel_res.json()["invoice_number"] == inv1["invoice_number"]
+    assert cancel_res.json()["cancelled_at"] is not None
+
+    # Audit trail records both finalized and cancelled events
+    audit_res = client.get(f"/api/invoices/{d1['id']}/audit")
+    assert audit_res.status_code == 200
+    actions = [item["action"] for item in audit_res.json()["items"]]
+    assert actions == ["finalized", "cancelled"]
+
+
+def test_invoice_finalization_tenant_isolation_and_per_tenant_sequence(client, fake_db):
+    app.dependency_overrides[get_verified_user] = as_user("u1")
+    u1_draft = client.post("/api/invoices", headers={"Idempotency-Key": "u1-c"}, json={"invoice": INVOICE_PAYLOAD}).json()
+
+    # u2 cannot finalize or view audit of u1's invoice
+    app.dependency_overrides[get_verified_user] = as_user("u2")
+    assert client.post(
+        f"/api/invoices/{u1_draft['id']}/finalize",
+        headers={"Idempotency-Key": "u2-fin-u1"},
+        json={"expected_version": 1},
+    ).status_code == 404
+    assert client.get(f"/api/invoices/{u1_draft['id']}/audit").status_code == 404
+
+    # u2 has independent sequence starting at 0001
+    u2_draft = client.post("/api/invoices", headers={"Idempotency-Key": "u2-c"}, json={"invoice": INVOICE_PAYLOAD}).json()
+    u2_fin = client.post(
+        f"/api/invoices/{u2_draft['id']}/finalize",
+        headers={"Idempotency-Key": "u2-fin"},
+        json={"expected_version": 1},
+    )
+    assert u2_fin.status_code == 200
+    assert u2_fin.json()["invoice_number"].endswith("-0001")

@@ -161,4 +161,6 @@ class FakeDB:
         self.quotation_sequences = FakeCollection('quotation_sequences')
         self.invoices = FakeCollection('invoices')
         self.invoice_mutations = FakeCollection('invoice_mutations')
+        self.invoice_sequences = FakeCollection('invoice_sequences')
+        self.invoice_audit_logs = FakeCollection('invoice_audit_logs')
         self.rate_limit_buckets = FakeCollection('rate_limit_buckets')

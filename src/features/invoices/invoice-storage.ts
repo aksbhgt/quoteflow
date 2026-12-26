@@ -137,6 +137,7 @@ function buildPayload(
 function mapError(error: unknown, id?: string): unknown {
   if (error instanceof ApiRequestError) {
     if (error.status === 404) return new InvoiceNotFoundError(id ?? 'unknown');
+    if (error.status === 409 && error.code === 'ALREADY_CANCELLED') return new InvoiceCancelledError(id ?? 'unknown');
     if (error.status === 409 && error.code === 'IMMUTABLE_INVOICE') return new InvoiceImmutableError(id ?? 'unknown', 'finalized');
     return error;
   }
@@ -199,12 +200,36 @@ export async function deleteInvoice(id: string): Promise<void> {
   } catch (error) { throw mapError(error, id); }
 }
 
-export async function finalizeInvoice(_id: string, _registrationStatus?: GSTRegistrationStatus): Promise<Invoice> {
-  throw new Error('Invoice finalization is not available yet. Draft-only remote mode is enabled; issuance/finalization will be added later.');
+export async function finalizeInvoice(id: string, registrationStatus?: GSTRegistrationStatus): Promise<Invoice> {
+  const current = await getInvoiceById(id);
+  if (current.status !== 'draft') throw new InvoiceImmutableError(id, current.status);
+  try {
+    const res = await authenticatedApiRequest<ApiInvoice>({
+      path: `/api/invoices/${encodeURIComponent(id)}/finalize`,
+      method: 'POST',
+      idempotencyKey: Crypto.randomUUID(),
+      body: {
+        expected_version: current.version,
+        ...(registrationStatus ? { registration_status: registrationStatus } : {}),
+      },
+    });
+    return mapInvoice(res);
+  } catch (error) { throw mapError(error, id); }
 }
 
-export async function cancelInvoice(_id: string): Promise<Invoice> {
-  throw new Error('Invoice cancellation is not available yet. Draft-only remote mode is enabled.');
+export async function cancelInvoice(id: string): Promise<Invoice> {
+  const current = await getInvoiceById(id);
+  if (current.status === 'cancelled') throw new InvoiceCancelledError(id);
+  if (current.status !== 'finalized') throw new InvoiceImmutableError(id, current.status);
+  try {
+    const res = await authenticatedApiRequest<ApiInvoice>({
+      path: `/api/invoices/${encodeURIComponent(id)}/cancel`,
+      method: 'POST',
+      idempotencyKey: Crypto.randomUUID(),
+      body: { expected_version: current.version },
+    });
+    return mapInvoice(res);
+  } catch (error) { throw mapError(error, id); }
 }
 
 export async function convertQuotationToInvoice(

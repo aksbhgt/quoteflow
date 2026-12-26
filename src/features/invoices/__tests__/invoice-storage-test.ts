@@ -96,12 +96,46 @@ describe('invoice draft remote storage', () => {
     expect(mockApiRequest).toHaveBeenLastCalledWith(expect.objectContaining({ method: 'DELETE' }));
   });
 
-  it('blocks finalization in draft-only remote mode', async () => {
-    await expect(finalizeInvoice('inv1')).rejects.toThrow(/not available yet/i);
+  it('finalizes a draft invoice with expected_version and idempotency key', async () => {
+    mockApiRequest
+      .mockResolvedValueOnce(apiInvoice)
+      .mockResolvedValueOnce({
+        ...apiInvoice,
+        status: 'finalized',
+        invoice_number: 'INV-2026-27-0001',
+        financial_year: '2026-27',
+        finalized_at: '2026-04-01T00:00:00.000Z',
+        version: 2,
+      });
+    const finalized = await finalizeInvoice('inv1', 'regular');
+    expect(finalized.status).toBe('finalized');
+    expect(finalized.invoiceNumber).toBe('INV-2026-27-0001');
+    expect(finalized.version).toBe(2);
+    expect(mockApiRequest).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        path: '/api/invoices/inv1/finalize',
+        method: 'POST',
+        idempotencyKey: 'req-1',
+        body: { expected_version: 1, registration_status: 'regular' },
+      })
+    );
   });
 
-  it('blocks cancellation in draft-only remote mode', async () => {
-    await expect(cancelInvoice('inv1')).rejects.toThrow(/not available yet/i);
+  it('refuses finalization when invoice is already finalized', async () => {
+    mockApiRequest.mockResolvedValueOnce({ ...apiInvoice, status: 'finalized', invoice_number: 'INV-2026-27-0001' });
+    await expect(finalizeInvoice('inv1')).rejects.toMatchObject({ name: 'InvoiceImmutableError' });
+  });
+
+  it('cancels a finalized invoice and rejects cancelling a draft', async () => {
+    mockApiRequest.mockResolvedValueOnce(apiInvoice);
+    await expect(cancelInvoice('inv1')).rejects.toMatchObject({ name: 'InvoiceImmutableError' });
+
+    mockApiRequest
+      .mockResolvedValueOnce({ ...apiInvoice, status: 'finalized', invoice_number: 'INV-2026-27-0001', version: 2 })
+      .mockResolvedValueOnce({ ...apiInvoice, status: 'cancelled', invoice_number: 'INV-2026-27-0001', cancelled_at: '2026-04-02T00:00:00.000Z', version: 3 });
+    const cancelled = await cancelInvoice('inv1');
+    expect(cancelled.status).toBe('cancelled');
+    expect(cancelled.invoiceNumber).toBe('INV-2026-27-0001');
   });
 
   it('sends supplier/client snapshots and computed totals on create', async () => {

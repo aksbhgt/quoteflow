@@ -1,3 +1,5 @@
+import { AmbientBackground } from '@/components/ui/ambient-background';
+import { ScreenTransition } from '@/components/ui/motion';
 import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 /**
  * DocumentsScreen
@@ -32,15 +34,21 @@ import {
 
 import {
   buildInvoicePdfHtml,
+  buildInvoiceShareSummary,
   buildQuotationPdfHtml,
+  buildQuotationShareSummary,
+  type DocumentShareResult,
   getInvoicePdfFilename,
   getQuotationPdfFilename,
   previewPdfHtml,
-  savePdfHtml,
-  sharePdfHtml,
+  saveDocumentPdf,
+  shareDocumentPdf,
 } from '@/features/documents/pdf-export';
+import { buildInvoicePdfBytes, buildQuotationPdfBytes } from '@/features/documents/pdf-builder';
+import { ShareFallbackModal } from '@/features/documents/share-fallback-modal';
+import { InvoicePreviewModal } from '@/features/invoices/invoice-preview-modal';
 
-import { Colors, Fonts, MaxContentWidth, Spacing } from '@/constants/theme';
+import { Colors, Fonts, MaxContentWidth, Spacing, Surfaces } from '@/constants/theme';
 import { cacheBusinessProfile, getBusinessProfile } from '@/features/business-profile/business-profile-storage';
 import type { BusinessProfile } from '@/features/business-profile/types';
 import {
@@ -130,29 +138,52 @@ const DOC_TYPE_LABELS: Record<Invoice['documentType'], string> = {
 
 // ─── Component ──────────────────────────────────────────────────────────────
 
-export default function DocumentsScreen() {
+export default function DocumentsRoute() {
+  return (
+    <View style={{ flex: 1, backgroundColor: Colors.light.background }}>
+      <AmbientBackground />
+      <ScreenTransition>
+        <DocumentsScreen />
+      </ScreenTransition>
+    </View>
+  );
+}
+
+function DocumentsScreen() {
   const params = useLocalSearchParams<{ tab?: string }>();
   const router = useRouter();
   const scheme = useColorScheme();
   const theme = Colors[scheme === 'dark' ? 'dark' : 'light'];
 
   const [pdfBusy, setPdfBusy] = useState<'preview' | 'share' | 'save' | null>(null);
+  const [invoicePreviewVisible, setInvoicePreviewVisible] = useState(false);
+  const [shareFallback, setShareFallback] = useState<DocumentShareResult | null>(null);
+  const [pendingFallbackHtml, setPendingFallbackHtml] = useState<string>('');
 
-  const runPdfAction = async (
-    action: 'preview' | 'share' | 'save',
-    html: string,
-    filename: string
+  const runDocumentAction = async (
+    action: 'share' | 'save',
+    params: {
+      html: string;
+      filename: string;
+      title: string;
+      text: string;
+      pdfBytes: Uint8Array;
+    }
   ) => {
     if (pdfBusy) return;
     try {
       setPdfBusy(action);
-      if (action === 'preview') {
-        await previewPdfHtml(html);
-      } else if (action === 'share') {
-        await sharePdfHtml(html, filename);
+      if (action === 'share') {
+        const result = await shareDocumentPdf(params);
+        if (result.method === 'fallback') {
+          setPendingFallbackHtml(params.html);
+          setShareFallback(result);
+        }
       } else {
-        await savePdfHtml(html, filename);
-        Alert.alert('PDF saved', 'The PDF was saved successfully.');
+        const saved = await saveDocumentPdf(params);
+        if (saved.verified) {
+          Alert.alert('PDF saved', `${params.filename} saved to your ${saved.locationLabel}.`);
+        }
       }
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Unable to complete PDF action.';
@@ -165,14 +196,49 @@ export default function DocumentsScreen() {
 
   const handleQuotationPdf = async (action: 'preview' | 'share' | 'save') => {
     if (!selectedQuotation) return;
-    const html = buildQuotationPdfHtml(selectedQuotation, businessProfile);
-    await runPdfAction(action, html, getQuotationPdfFilename(selectedQuotation));
+    const html = buildQuotationPdfHtml(selectedQuotation, businessProfile, {
+      includeWatermark: action !== 'preview',
+    });
+    if (action === 'preview') {
+      if (pdfBusy) return;
+      try {
+        setPdfBusy('preview');
+        await previewPdfHtml(html);
+      } catch (error) {
+        const message = error instanceof Error ? error.message : 'Unable to open preview.';
+        Alert.alert('Preview failed', message);
+      } finally {
+        setPdfBusy(null);
+      }
+      return;
+    }
+    const { title, text } = buildQuotationShareSummary(selectedQuotation);
+    const pdfBytes = buildQuotationPdfBytes(selectedQuotation, businessProfile, { includeWatermark: true });
+    await runDocumentAction(action, {
+      html,
+      filename: getQuotationPdfFilename(selectedQuotation),
+      title,
+      text,
+      pdfBytes,
+    });
   };
 
   const handleInvoicePdf = async (action: 'preview' | 'share' | 'save') => {
     if (!selectedInvoice) return;
-    const html = buildInvoicePdfHtml(selectedInvoice);
-    await runPdfAction(action, html, getInvoicePdfFilename(selectedInvoice));
+    if (action === 'preview') {
+      setInvoicePreviewVisible(true);
+      return;
+    }
+    const html = buildInvoicePdfHtml(selectedInvoice, { includeWatermark: true });
+    const { title, text } = buildInvoiceShareSummary(selectedInvoice);
+    const pdfBytes = buildInvoicePdfBytes(selectedInvoice, { includeWatermark: true });
+    await runDocumentAction(action, {
+      html,
+      filename: getInvoicePdfFilename(selectedInvoice),
+      title,
+      text,
+      pdfBytes,
+    });
   };
 
   // Tab state
@@ -594,7 +660,7 @@ export default function DocumentsScreen() {
 
   // ── Render ────────────────────────────────────────────────────────────────
 
-  const screenStyle = [styles.screen, { backgroundColor: theme.background }];
+  const screenStyle = [styles.screen];
 
   // ── Quotation sub-screens ─────────────────────────────────────────────────
 
@@ -1107,7 +1173,9 @@ export default function DocumentsScreen() {
           {/* Disclaimer */}
           <View style={[styles.disclaimer, { backgroundColor: theme.backgroundElement, borderColor: theme.border }]}>
             <Text style={[styles.disclaimerText, { color: theme.muted }]}>
-              ⚠ Local device storage only. Not safe for statutory GST filing in multi-device environments. CA review required before use.
+              {isDraft
+                ? 'Draft invoice. Finalize to assign a sequential invoice number. Verify GST treatment with a qualified tax professional before filing.'
+                : 'Sequential invoice number assigned on finalization. Verify GST treatment with a qualified tax professional before statutory filing.'}
             </Text>
           </View>
 
@@ -1123,7 +1191,9 @@ export default function DocumentsScreen() {
 
           {/* Actions */}
           <View style={styles.detailActions}>
-            <Text style={{ fontSize: 12, fontWeight: '600', marginBottom: 8, color: theme.textSecondary }}>PDF (draft preview)</Text>
+            <Text style={{ fontSize: 12, fontWeight: '600', marginBottom: 8, color: theme.textSecondary }}>
+              {isDraft ? 'Draft Invoice Actions' : 'Document Actions'}
+            </Text>
             <View style={{ flexDirection: 'row', gap: 8 }}>
               <Pressable disabled={pdfBusy !== null} onPress={() => void handleInvoicePdf('preview')} style={[styles.actionBtn, { flex: 1, backgroundColor: theme.accent, opacity: pdfBusy ? 0.7 : 1 }]}>
                 <Text style={styles.actionBtnTextPrimary}>{pdfBusy === 'preview' ? 'Working…' : 'Preview'}</Text>
@@ -1175,6 +1245,32 @@ export default function DocumentsScreen() {
             ) : null}
           </View>
         </ScrollView>
+        <InvoicePreviewModal
+          visible={invoicePreviewVisible}
+          invoice={inv}
+          theme={theme}
+          busyAction={pdfBusy}
+          onClose={() => setInvoicePreviewVisible(false)}
+          onShare={() => void handleInvoicePdf('share')}
+          onSave={() => void handleInvoicePdf('save')}
+        />
+        <ShareFallbackModal
+          sharePayload={shareFallback}
+          theme={theme}
+          onClose={() => setShareFallback(null)}
+          onDownloadPdf={() => {
+            if (!shareFallback) return;
+            const payload = shareFallback;
+            setShareFallback(null);
+            void runDocumentAction('save', {
+              html: pendingFallbackHtml,
+              filename: payload.filename,
+              title: payload.title,
+              text: payload.text,
+              pdfBytes: payload.pdfBytes ?? new Uint8Array(),
+            });
+          }}
+        />
       </InvoiceScreenLayout>
     );
   }
@@ -1740,10 +1836,10 @@ const styles = StyleSheet.create({
   },
   addBtn: {
     minHeight: 48,
-    borderRadius: 6,
     alignItems: 'center',
     justifyContent: 'center',
     marginBottom: Spacing.three,
+    borderRadius: 14,
   },
   addBtnFlex: {
     flex: 1,
@@ -1758,11 +1854,11 @@ const styles = StyleSheet.create({
   searchInput: {
     minHeight: 48,
     borderWidth: 1,
-    borderRadius: 6,
     paddingHorizontal: Spacing.three,
     fontFamily: Fonts.sans,
     fontSize: 14,
     marginBottom: Spacing.four,
+    borderRadius: 14,
   },
   errorRetry: {
     fontFamily: Fonts.sans,
@@ -1777,8 +1873,9 @@ const styles = StyleSheet.create({
   },
   card: {
     borderWidth: 1,
-    borderRadius: 8,
     padding: Spacing.three,
+    borderRadius: 18,
+    boxShadow: Surfaces.glass.boxShadow,
   },
   cardTop: {
     flexDirection: 'row',
@@ -1822,9 +1919,10 @@ const styles = StyleSheet.create({
   },
   emptyCard: {
     borderWidth: 1,
-    borderRadius: 8,
     padding: Spacing.four,
     alignItems: 'center',
+    borderRadius: 18,
+    boxShadow: Surfaces.glass.boxShadow,
   },
   emptyTitle: {
     fontFamily: Fonts.sans,
@@ -1875,8 +1973,9 @@ const styles = StyleSheet.create({
   },
   detailCard: {
     borderWidth: 1,
-    borderRadius: 8,
     padding: Spacing.three,
+    borderRadius: 18,
+    boxShadow: Surfaces.glass.boxShadow,
   },
   detailPrimary: {
     fontFamily: Fonts.sans,
@@ -1954,10 +2053,11 @@ const styles = StyleSheet.create({
   },
   profileNotice: {
     borderWidth: 1,
-    borderRadius: 8,
     padding: Spacing.three,
     marginBottom: Spacing.three,
     gap: Spacing.two,
+    borderRadius: 18,
+    boxShadow: Surfaces.glass.boxShadow,
   },
   profileNoticeTitle: {
     fontFamily: Fonts.sans,
@@ -1986,9 +2086,9 @@ const styles = StyleSheet.create({
   },
   actionBtn: {
     minHeight: 48,
-    borderRadius: 6,
     alignItems: 'center',
     justifyContent: 'center',
+    borderRadius: 14,
   },
   actionBtnTextPrimary: {
     color: '#FFFFFF',

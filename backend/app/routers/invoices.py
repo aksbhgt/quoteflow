@@ -18,7 +18,7 @@ from app.db.transactions import TransactionNotSupportedError, run_in_transaction
 
 router = APIRouter(dependencies=[Depends(ip_rate_limit), Depends(authenticated_rate_limit)])
 
-InvoiceStatus = Literal["draft"]
+InvoiceStatus = Literal["draft", "finalized", "cancelled"]
 DocumentType = Literal["tax_invoice", "bill_of_supply", "non_gst_invoice"]
 
 
@@ -26,9 +26,32 @@ def _utc_now() -> datetime:
     return datetime.now(timezone.utc)
 
 
+def _get_financial_year(dt: datetime) -> str:
+    year = dt.year
+    month = dt.month
+    start_year = year if month >= 4 else year - 1
+    end_year_short = str((start_year + 1) % 100).zfill(2)
+    return f"{start_year}-{end_year_short}"
+
+
+def _serialize_dt(val: Any) -> str | None:
+    if val is None:
+        return None
+    if isinstance(val, datetime):
+        return val.isoformat()
+    return str(val)
+
+
 def _ensure_indexes(db: Any) -> None:
     db.invoices.create_index([("account_uid", 1), ("created_at", -1)])
+    db.invoices.create_index(
+        [("account_uid", 1), ("invoice_number", 1)],
+        unique=True,
+        partialFilterExpression={"invoice_number": {"$type": "string"}},
+    )
     db.invoice_mutations.create_index([("account_uid", 1), ("request_id", 1)], unique=True)
+    db.invoice_sequences.create_index([("account_uid", 1), ("financial_year", 1)], unique=True)
+    db.invoice_audit_logs.create_index([("account_uid", 1), ("invoice_id", 1), ("created_at", 1)])
 
 
 def _require_idempotency_key(idempotency_key: str | None) -> str:
@@ -262,6 +285,17 @@ class UpdateInvoiceDraftRequest(BaseModel):
     invoice: InvoicePayload
 
 
+class FinalizeInvoiceRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    expected_version: int = Field(ge=1)
+    registration_status: Literal["regular", "composition", "unregistered"] | None = None
+
+
+class CancelInvoiceRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    expected_version: int = Field(ge=1)
+
+
 def _round2(value: float) -> float:
     # Match the frontend's Math.round(value * 100) / 100 semantics for
     # nonnegative monetary values, including binary-float half-cent edges.
@@ -430,6 +464,19 @@ def _get_owned(db: Any, uid: str, invoice_id: str, *, session=None) -> dict[str,
     return doc
 
 
+def _next_invoice_number(db: Any, uid: str, *, now: datetime, session=None) -> tuple[str, str]:
+    fy = _get_financial_year(now)
+    doc = db.invoice_sequences.find_one_and_update(
+        {"account_uid": uid, "financial_year": fy},
+        {"$inc": {"seq": 1}, "$setOnInsert": {"account_uid": uid, "financial_year": fy}},
+        upsert=True,
+        return_document=ReturnDocument.AFTER,
+        session=session,
+    )
+    seq = int(doc["seq"])
+    return fy, f"INV-{fy}-{str(seq).zfill(4)}"
+
+
 def _doc_to_response(doc: dict[str, Any]) -> dict[str, Any]:
     return {
         "id": str(doc["_id"]),
@@ -450,8 +497,8 @@ def _doc_to_response(doc: dict[str, Any]) -> dict[str, Any]:
         "version": doc["version"],
         "created_at": doc["created_at"].isoformat(),
         "updated_at": doc["updated_at"].isoformat(),
-        "finalized_at": doc.get("finalized_at"),
-        "cancelled_at": doc.get("cancelled_at"),
+        "finalized_at": _serialize_dt(doc.get("finalized_at")),
+        "cancelled_at": _serialize_dt(doc.get("cancelled_at")),
     }
 
 
@@ -610,3 +657,259 @@ def delete_invoice_draft(invoice_id: str, expected_version: int = Query(..., ge=
         if not existing:
             raise
         return replay_response(existing, operation="delete", resource_id=invoice_id, fingerprint=fingerprint)
+
+
+@router.post("/invoices/{invoice_id}/finalize")
+def finalize_invoice(
+    invoice_id: str,
+    payload: FinalizeInvoiceRequest,
+    idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
+    user: dict[str, Any] = Depends(require_active_account),
+    db: Any = Depends(get_database),
+) -> dict[str, Any]:
+    request_id = _require_idempotency_key(idempotency_key)
+    uid = user["uid"]
+    _ensure_indexes(db)
+    fingerprint = mutation_fingerprint(
+        operation="finalize",
+        resource_id=invoice_id,
+        expected_version=payload.expected_version,
+        payload={"registration_status": payload.registration_status},
+    )
+    existing = _load_mutation(db, uid, request_id)
+    if existing:
+        return replay_response(existing, operation="finalize", resource_id=invoice_id, fingerprint=fingerprint)
+
+    def work(session):
+        existing = _load_mutation(db, uid, request_id, session=session)
+        if existing:
+            return replay_response(existing, operation="finalize", resource_id=invoice_id, fingerprint=fingerprint)
+        current = _get_owned(db, uid, invoice_id, session=session)
+        if current.get("status") != "draft":
+            latest = _load_mutation(db, uid, request_id, session=session)
+            if latest:
+                return replay_response(latest, operation="finalize", resource_id=invoice_id, fingerprint=fingerprint)
+            raise HTTPException(
+                status_code=409,
+                detail={"code": "IMMUTABLE_INVOICE", "message": "Only draft invoices can be finalized."},
+            )
+        if current["version"] != payload.expected_version:
+            latest = _load_mutation(db, uid, request_id, session=session)
+            if latest:
+                return replay_response(latest, operation="finalize", resource_id=invoice_id, fingerprint=fingerprint)
+            raise HTTPException(
+                status_code=409,
+                detail={"code": "VERSION_CONFLICT", "message": "The invoice version is stale."},
+            )
+        if not current.get("items"):
+            raise _financial_error("Cannot finalize an invoice with no line items.")
+
+        now = _utc_now()
+        fy, invoice_number = _next_invoice_number(db, uid, now=now, session=session)
+        updated = db.invoices.find_one_and_update(
+            {"_id": current["_id"], "account_uid": uid, "version": payload.expected_version, "status": "draft"},
+            {
+                "$set": {
+                    "status": "finalized",
+                    "invoice_number": invoice_number,
+                    "financial_year": fy,
+                    "finalized_at": now,
+                    "updated_at": now,
+                },
+                "$inc": {"version": 1},
+            },
+            return_document=ReturnDocument.AFTER,
+            session=session,
+        )
+        if not updated:
+            latest = _get_owned(db, uid, invoice_id, session=session)
+            if latest.get("status") != "draft":
+                raise HTTPException(
+                    status_code=409,
+                    detail={"code": "IMMUTABLE_INVOICE", "message": "Only draft invoices can be finalized."},
+                )
+            raise HTTPException(
+                status_code=409,
+                detail={"code": "VERSION_CONFLICT", "message": "The invoice version is stale."},
+            )
+
+        response = _doc_to_response(updated)
+        db.invoice_audit_logs.insert_one(
+            {
+                "account_uid": uid,
+                "invoice_id": invoice_id,
+                "action": "finalized",
+                "invoice_number": invoice_number,
+                "financial_year": fy,
+                "previous_status": "draft",
+                "new_status": "finalized",
+                "previous_version": payload.expected_version,
+                "new_version": updated["version"],
+                "request_id": request_id,
+                "actor_uid": uid,
+                "created_at": now,
+            },
+            session=session,
+        )
+        db.invoice_mutations.insert_one(
+            {
+                "account_uid": uid,
+                "request_id": request_id,
+                "operation": "finalize",
+                "resource_id": invoice_id,
+                "fingerprint": fingerprint,
+                "expected_version": payload.expected_version,
+                "applied_version": response["version"],
+                "response": response,
+                "created_at": now,
+                "updated_at": now,
+            },
+            session=session,
+        )
+        return response
+
+    try:
+        return _tx(db, work)
+    except DuplicateKeyError:
+        existing = _load_mutation(db, uid, request_id)
+        if not existing:
+            raise
+        return replay_response(existing, operation="finalize", resource_id=invoice_id, fingerprint=fingerprint)
+
+
+@router.post("/invoices/{invoice_id}/cancel")
+def cancel_invoice(
+    invoice_id: str,
+    payload: CancelInvoiceRequest,
+    idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
+    user: dict[str, Any] = Depends(require_active_account),
+    db: Any = Depends(get_database),
+) -> dict[str, Any]:
+    request_id = _require_idempotency_key(idempotency_key)
+    uid = user["uid"]
+    _ensure_indexes(db)
+    fingerprint = mutation_fingerprint(
+        operation="cancel",
+        resource_id=invoice_id,
+        expected_version=payload.expected_version,
+    )
+    existing = _load_mutation(db, uid, request_id)
+    if existing:
+        return replay_response(existing, operation="cancel", resource_id=invoice_id, fingerprint=fingerprint)
+
+    def work(session):
+        existing = _load_mutation(db, uid, request_id, session=session)
+        if existing:
+            return replay_response(existing, operation="cancel", resource_id=invoice_id, fingerprint=fingerprint)
+        current = _get_owned(db, uid, invoice_id, session=session)
+        if current.get("status") == "cancelled":
+            raise HTTPException(
+                status_code=409,
+                detail={"code": "ALREADY_CANCELLED", "message": "Invoice is already cancelled."},
+            )
+        if current.get("status") != "finalized":
+            raise HTTPException(
+                status_code=409,
+                detail={"code": "IMMUTABLE_INVOICE", "message": "Only finalized invoices can be cancelled."},
+            )
+        if current["version"] != payload.expected_version:
+            latest = _load_mutation(db, uid, request_id, session=session)
+            if latest:
+                return replay_response(latest, operation="cancel", resource_id=invoice_id, fingerprint=fingerprint)
+            raise HTTPException(
+                status_code=409,
+                detail={"code": "VERSION_CONFLICT", "message": "The invoice version is stale."},
+            )
+
+        now = _utc_now()
+        updated = db.invoices.find_one_and_update(
+            {"_id": current["_id"], "account_uid": uid, "version": payload.expected_version, "status": "finalized"},
+            {"$set": {"status": "cancelled", "cancelled_at": now, "updated_at": now}, "$inc": {"version": 1}},
+            return_document=ReturnDocument.AFTER,
+            session=session,
+        )
+        if not updated:
+            latest = _get_owned(db, uid, invoice_id, session=session)
+            if latest.get("status") == "cancelled":
+                raise HTTPException(
+                    status_code=409,
+                    detail={"code": "ALREADY_CANCELLED", "message": "Invoice is already cancelled."},
+                )
+            raise HTTPException(
+                status_code=409,
+                detail={"code": "VERSION_CONFLICT", "message": "The invoice version is stale."},
+            )
+
+        response = _doc_to_response(updated)
+        db.invoice_audit_logs.insert_one(
+            {
+                "account_uid": uid,
+                "invoice_id": invoice_id,
+                "action": "cancelled",
+                "invoice_number": updated.get("invoice_number"),
+                "financial_year": updated.get("financial_year"),
+                "previous_status": "finalized",
+                "new_status": "cancelled",
+                "previous_version": payload.expected_version,
+                "new_version": updated["version"],
+                "request_id": request_id,
+                "actor_uid": uid,
+                "created_at": now,
+            },
+            session=session,
+        )
+        db.invoice_mutations.insert_one(
+            {
+                "account_uid": uid,
+                "request_id": request_id,
+                "operation": "cancel",
+                "resource_id": invoice_id,
+                "fingerprint": fingerprint,
+                "expected_version": payload.expected_version,
+                "applied_version": response["version"],
+                "response": response,
+                "created_at": now,
+                "updated_at": now,
+            },
+            session=session,
+        )
+        return response
+
+    try:
+        return _tx(db, work)
+    except DuplicateKeyError:
+        existing = _load_mutation(db, uid, request_id)
+        if not existing:
+            raise
+        return replay_response(existing, operation="cancel", resource_id=invoice_id, fingerprint=fingerprint)
+
+
+@router.get("/invoices/{invoice_id}/audit")
+def get_invoice_audit_logs(
+    invoice_id: str,
+    user: dict[str, Any] = Depends(require_active_account),
+    db: Any = Depends(get_database),
+) -> dict[str, Any]:
+    _ensure_indexes(db)
+    _get_owned(db, user["uid"], invoice_id)
+    logs = list(
+        db.invoice_audit_logs.find({"account_uid": user["uid"], "invoice_id": invoice_id}).sort("created_at", 1)
+    )
+    return {
+        "items": [
+            {
+                "id": str(log["_id"]),
+                "invoice_id": log["invoice_id"],
+                "action": log["action"],
+                "invoice_number": log.get("invoice_number"),
+                "financial_year": log.get("financial_year"),
+                "previous_status": log.get("previous_status"),
+                "new_status": log.get("new_status"),
+                "previous_version": log.get("previous_version"),
+                "new_version": log.get("new_version"),
+                "actor_uid": log.get("actor_uid"),
+                "created_at": _serialize_dt(log.get("created_at")),
+            }
+            for log in logs
+        ]
+    }

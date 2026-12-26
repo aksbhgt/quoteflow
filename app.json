@@ -12,7 +12,7 @@
     },
     "android": {
       "adaptiveIcon": {
-        "backgroundColor": "#E6F4FE",
+        "backgroundColor": "#F1F1F1",
         "foregroundImage": "./assets/images/android-icon-foreground.png",
         "backgroundImage": "./assets/images/android-icon-background.png",
         "monochromeImage": "./assets/images/android-icon-monochrome.png"
@@ -24,7 +24,7 @@
       "favicon": "./assets/images/favicon.png",
       "name": "QuoteFlow",
       "shortName": "QuoteFlow",
-      "description": "Quotations, clients, and invoice drafts for QuoteFlow.",
+      "description": "Quotations, clients, and GST-ready invoice drafts for QuoteFlow.",
       "lang": "en",
       "themeColor": "#004B40",
       "backgroundColor": "#F1F1F1",
@@ -38,7 +38,7 @@
       [
         "expo-splash-screen",
         {
-          "backgroundColor": "#208AEF",
+          "backgroundColor": "#F1F1F1",
           "image": "./assets/images/splash-icon.png",
           "imageWidth": 76
         }

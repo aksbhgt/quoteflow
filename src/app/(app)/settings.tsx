@@ -1,6 +1,8 @@
 import { useState } from 'react';
 import { Pressable, StyleSheet, Text, View, useColorScheme } from 'react-native';
 
+import { AmbientBackground } from '@/components/ui/ambient-background';
+import { ScreenTransition } from '@/components/ui/motion';
 import { Colors, Fonts, Spacing } from '@/constants/theme';
 import { useAuth } from '@/features/auth/auth-context';
 import BusinessProfileScreen from '@/features/business-profile/business-profile-screen';
@@ -32,35 +34,41 @@ export default function SettingsScreen() {
     }
   }
 
+  const footer = (
+    <View style={[styles.footer, { borderTopColor: theme.border }]}>
+      <LegacyDataRecoveryPanel />
+      <View style={styles.installCardWrap}>
+        <InstallPwaCard theme={theme} />
+      </View>
+      <View style={styles.installCardWrap}>
+        <DeleteAccountCard theme={theme} />
+      </View>
+      <Link href="/privacy" style={styles.privacyLink}>
+        <Text style={[styles.privacyLinkText, { color: theme.textSecondary }]}>Privacy Policy</Text>
+      </Link>
+      {error ? (
+        <Text accessibilityRole="alert" style={[styles.error, { color: theme.accent }]}>
+          {error}
+        </Text>
+      ) : null}
+      <Pressable
+        accessibilityRole="button"
+        disabled={busy}
+        onPress={() => void handleSignOut()}
+        style={[styles.button, { borderColor: theme.outline, backgroundColor: theme.backgroundElement }]}>
+        <Text style={[styles.buttonText, { color: theme.accent }]}>
+          {busy ? 'Signing out...' : 'Sign out'}
+        </Text>
+      </Pressable>
+    </View>
+  );
+
   return (
     <View style={[styles.container, { backgroundColor: theme.background }]}>
-      <BusinessProfileScreen />
-      <View style={[styles.footer, { borderTopColor: theme.border }]}>
-        <LegacyDataRecoveryPanel />
-        <View style={styles.installCardWrap}>
-          <InstallPwaCard theme={theme} />
-        </View>
-        <View style={styles.installCardWrap}>
-          <DeleteAccountCard theme={theme} />
-        </View>
-        <Link href="/privacy" style={styles.privacyLink}>
-          <Text style={[styles.privacyLinkText, { color: theme.textSecondary }]}>Privacy Policy</Text>
-        </Link>
-        {error ? (
-          <Text accessibilityRole="alert" style={[styles.error, { color: theme.accent }]}>
-            {error}
-          </Text>
-        ) : null}
-        <Pressable
-          accessibilityRole="button"
-          disabled={busy}
-          onPress={() => void handleSignOut()}
-          style={[styles.button, { borderColor: theme.outline, backgroundColor: theme.backgroundElement }]}>
-          <Text style={[styles.buttonText, { color: theme.accent }]}>
-            {busy ? 'Signing out...' : 'Sign out'}
-          </Text>
-        </Pressable>
-      </View>
+      <AmbientBackground />
+      <ScreenTransition>
+        <BusinessProfileScreen footer={footer} />
+      </ScreenTransition>
     </View>
   );
 }
@@ -70,9 +78,8 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   footer: {
-    paddingHorizontal: Spacing.three,
-    paddingBottom: Spacing.two,
-    paddingTop: Spacing.two,
+    marginTop: Spacing.four,
+    paddingTop: Spacing.three,
     borderTopWidth: StyleSheet.hairlineWidth,
   },
   button: {

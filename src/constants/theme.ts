@@ -23,14 +23,35 @@ const light = {
 export const Colors = { light, dark: light } as const;
 export type ThemeColor = keyof typeof light;
 
+// System sans-serif everywhere. Weight comes from `fontWeight`, not from the family name.
+const systemSans = Platform.select({
+  ios: "System",
+  android: "sans-serif",
+  default:
+    'system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif',
+}) as string;
+
 export const Fonts = {
-  sans: "PlusJakartaSans_400Regular",
-  sansMedium: "PlusJakartaSans_500Medium",
-  serif: "PlusJakartaSans_700Bold",
-  rounded: "PlusJakartaSans_600SemiBold",
-  mono: "JetBrainsMono_500Medium",
-  monoBold: "JetBrainsMono_700Bold",
+  sans: systemSans,
+  sansMedium: systemSans,
+  serif: systemSans,
+  rounded: systemSans,
+  mono: systemSans,
+  monoBold: systemSans,
 };
+
+/** Translucent surfaces built from the existing white and accent tokens. */
+export const Surfaces = {
+  glass: {
+    backgroundColor: "rgba(255,255,255,0.82)",
+    borderWidth: 1,
+    borderColor: light.border,
+    boxShadow: "0px 10px 30px rgba(0,75,64,0.08)",
+  },
+  raised: {
+    boxShadow: "0px 18px 44px rgba(0,75,64,0.16)",
+  },
+} as const;
 
 export const Spacing = {
   half: 2,

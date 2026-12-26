@@ -32,8 +32,31 @@ export default function Root({ children }: PropsWithChildren) {
         <meta name="format-detection" content="telephone=no" />
 
         <link rel="manifest" href="/manifest.webmanifest" />
+        <link rel="canonical" href="https://www.quotefloww.tech/" />
         <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+        <link rel="icon" href="/favicon.ico" sizes="any" />
+        <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32x32.png" />
+        <link rel="icon" type="image/png" sizes="16x16" href="/favicon-16x16.png" />
         <link rel="icon" type="image/png" sizes="192x192" href="/icons/icon-192.png" />
+
+        <meta property="og:site_name" content="QuoteFlow" />
+        <meta property="og:title" content="QuoteFlow — Quotations, clients, and GST-ready invoice drafts" />
+        <meta property="og:description" content="Create professional quotations, manage clients, and prepare GST-ready invoice drafts with a clean business workflow." />
+        <meta property="og:image" content="https://www.quotefloww.tech/og-image.png" />
+        <meta property="og:image:secure_url" content="https://www.quotefloww.tech/og-image.png" />
+        <meta property="og:image:type" content="image/png" />
+        <meta property="og:image:width" content="1200" />
+        <meta property="og:image:height" content="630" />
+        <meta property="og:image:alt" content="QuoteFlow — professional quotations and GST-ready invoice drafts" />
+        <meta property="og:url" content="https://www.quotefloww.tech/" />
+        <meta property="og:type" content="website" />
+        <meta property="og:locale" content="en_IN" />
+
+        <meta name="twitter:card" content="summary_large_image" />
+        <meta name="twitter:title" content="QuoteFlow — Quotations, clients, and GST-ready invoice drafts" />
+        <meta name="twitter:description" content="Create professional quotations, manage clients, and prepare GST-ready invoice drafts with a clean business workflow." />
+        <meta name="twitter:image" content="https://www.quotefloww.tech/og-image.png" />
+        <meta name="twitter:image:alt" content="QuoteFlow — professional quotations and GST-ready invoice drafts" />
 
         {/*
           Disable body scrolling on web. This makes ScrollView components work closer to how they do on native.

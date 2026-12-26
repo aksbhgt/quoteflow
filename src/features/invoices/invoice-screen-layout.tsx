@@ -71,10 +71,10 @@ export function InvoiceScreenLayout({
               Finalize invoice?
             </Text>
             <Text style={[styles.finalizationMessage, { color: theme.textSecondary }]}>
-              A permanent invoice number will be allocated. This action cannot be undone and the invoice will become immutable.
+              A unique, sequential invoice number will be assigned. Once finalized, the invoice becomes immutable and cannot be edited or deleted.
             </Text>
             <Text style={[styles.finalizationWarning, { color: theme.accent }]}>
-              Local numbering only. Not safe for statutory GST filing across multiple devices. CA review is required.
+              Review all line items, GST rates, and business details before finalizing. Consult a qualified tax professional for statutory compliance.
             </Text>
             {finalizationConfirmation.error ? (
               <Text

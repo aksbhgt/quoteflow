@@ -5,7 +5,7 @@
  * - Never caches mutation requests.
  */
 
-const VERSION = 'v1';
+const VERSION = 'v2';
 const CACHE_NAME = `quoteflow-static-${VERSION}`;
 const OFFLINE_URL = '/offline.html';
 
@@ -13,6 +13,8 @@ const PRECACHE_URLS = [
   OFFLINE_URL,
   '/manifest.webmanifest',
   '/favicon.ico',
+  '/favicon-16x16.png',
+  '/favicon-32x32.png',
   '/icons/icon-192.png',
   '/icons/icon-512.png',
   '/icons/icon-maskable-512.png',
@@ -52,6 +54,8 @@ function isCacheableStaticAsset(url) {
     url.pathname.startsWith('/_expo/static/') ||
     url.pathname.startsWith('/assets/') ||
     url.pathname === '/favicon.ico' ||
+    url.pathname === '/favicon-16x16.png' ||
+    url.pathname === '/favicon-32x32.png' ||
     url.pathname === '/manifest.webmanifest' ||
     url.pathname === OFFLINE_URL ||
     url.pathname.startsWith('/icons/') ||

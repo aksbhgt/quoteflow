@@ -6,9 +6,12 @@ import {
   getInvoicePdfFilename,
   getQuotationPdfFilename,
   previewPdfHtml,
+  saveDocumentPdf,
   savePdfHtml,
+  shareDocumentPdf,
   sharePdfHtml,
 } from '../pdf-export';
+import { buildInvoicePdfBytes, buildQuotationPdfBytes } from '../pdf-builder';
 
 jest.mock('expo-print', () => ({
   printAsync: jest.fn(async () => {}),
@@ -113,12 +116,36 @@ describe('pdf-export', () => {
     expect(html).not.toContain('undefined');
   });
 
-  it('builds invoice draft HTML with prominent draft watermark', () => {
-    const html = buildInvoicePdfHtml(baseInvoice);
-    expect(html).toContain('DRAFT — NOT A TAX INVOICE');
-    expect(html).toContain('Draft invoice preview');
-    expect(html).toContain('My Biz');
-    expect(html).toContain('Client A');
+  it('builds invoice draft HTML with QuoteFlow watermark by default and omits when disabled', () => {
+    const htmlWithWatermark = buildInvoicePdfHtml(baseInvoice);
+    expect(htmlWithWatermark).toContain('DRAFT — NOT A TAX INVOICE');
+    expect(htmlWithWatermark).toContain('Draft invoice preview');
+    expect(htmlWithWatermark).toContain('My Biz');
+    expect(htmlWithWatermark).toContain('Client A');
+    expect(htmlWithWatermark).toContain('class="qf-watermark" aria-hidden="true">QuoteFlow</div>');
+
+    const htmlNoWatermark = buildInvoicePdfHtml(baseInvoice, { includeWatermark: false });
+    expect(htmlNoWatermark).not.toContain('class="qf-watermark"');
+  });
+
+  it('builds quotation HTML with QuoteFlow watermark by default and omits when disabled', () => {
+    expect(buildQuotationPdfHtml(baseQuotation, null)).toContain('class="qf-watermark" aria-hidden="true">QuoteFlow</div>');
+    expect(buildQuotationPdfHtml(baseQuotation, null, { includeWatermark: false })).not.toContain('class="qf-watermark"');
+  });
+
+  it('builds valid PDF bytes with QuoteFlow watermark by default and omits when disabled', () => {
+    const bytes = buildInvoicePdfBytes(baseInvoice);
+    const text = new TextDecoder('latin1').decode(bytes);
+    expect(text.startsWith('%PDF-1.4')).toBe(true);
+    expect(text).toContain('(QuoteFlow) Tj');
+    expect(text).toContain('GRAND TOTAL');
+
+    const noWmText = new TextDecoder('latin1').decode(buildInvoicePdfBytes(baseInvoice, { includeWatermark: false }));
+    expect(noWmText).not.toContain('(QuoteFlow) Tj');
+
+    const qText = new TextDecoder('latin1').decode(buildQuotationPdfBytes(baseQuotation, null));
+    expect(qText.startsWith('%PDF-1.4')).toBe(true);
+    expect(qText).toContain('(QuoteFlow) Tj');
   });
 
   it('supports large item lists', () => {
@@ -231,6 +258,79 @@ describe('pdf-export', () => {
       expect(result).toBe('Invoice-Draft.pdf');
       expect(print).toHaveBeenCalled();
       expect(FileSystem.StorageAccessFramework.requestDirectoryPermissionsAsync).not.toHaveBeenCalled();
+    });
+
+    it('triggers real browser download for saveDocumentPdf on web', async () => {
+      (Platform as any).OS = 'web';
+      const click = jest.fn();
+      const anchor: any = { style: {}, click, parentNode: { removeChild: jest.fn() } };
+      (globalThis as any).document = {
+        createElement: jest.fn(() => anchor),
+        body: { appendChild: jest.fn() },
+      };
+      const origCreateObjectURL = URL.createObjectURL;
+      const origRevokeObjectURL = URL.revokeObjectURL;
+      URL.createObjectURL = jest.fn(() => 'blob:mock-pdf');
+      URL.revokeObjectURL = jest.fn();
+      const originalSetTimeout = globalThis.setTimeout;
+      (globalThis as any).setTimeout = (fn: any) => { fn(); return 1 as any; };
+
+      try {
+        const res = await saveDocumentPdf({
+          html: '<html></html>',
+          filename: 'INV-2026-27-0001.pdf',
+          pdfBytes: buildInvoicePdfBytes(baseInvoice),
+        });
+        expect(res.verified).toBe(true);
+        expect(res.locationLabel).toBe('Downloads folder');
+        expect(anchor.download).toBe('INV-2026-27-0001.pdf');
+        expect(click).toHaveBeenCalledTimes(1);
+      } finally {
+        URL.createObjectURL = origCreateObjectURL;
+        URL.revokeObjectURL = origRevokeObjectURL;
+        (globalThis as any).setTimeout = originalSetTimeout;
+      }
+    });
+
+    it('shares via Web Share API with file when supported, or returns fallback when unavailable', async () => {
+      (Platform as any).OS = 'web';
+      const origNav = (globalThis as any).navigator;
+      const share = jest.fn(async () => {});
+      const canShare = jest.fn(() => true);
+      Object.defineProperty(globalThis, 'navigator', {
+        value: { share, canShare },
+        configurable: true,
+      });
+
+      try {
+        const fileRes = await shareDocumentPdf({
+          html: '<html></html>',
+          filename: 'Invoice-Draft.pdf',
+          title: 'Tax Invoice',
+          text: 'Summary',
+          pdfBytes: buildInvoicePdfBytes(baseInvoice),
+        });
+        expect(fileRes.method).toBe('web-share-file');
+        expect(share).toHaveBeenCalledWith(expect.objectContaining({ title: 'Tax Invoice', files: expect.any(Array) }));
+
+        Object.defineProperty(globalThis, 'navigator', {
+          value: {},
+          configurable: true,
+        });
+        const fallbackRes = await shareDocumentPdf({
+          html: '<html></html>',
+          filename: 'Invoice-Draft.pdf',
+          title: 'Tax Invoice',
+          text: 'Summary',
+          pdfBytes: buildInvoicePdfBytes(baseInvoice),
+        });
+        expect(fallbackRes.method).toBe('fallback');
+      } finally {
+        Object.defineProperty(globalThis, 'navigator', {
+          value: origNav,
+          configurable: true,
+        });
+      }
     });
   });
 });

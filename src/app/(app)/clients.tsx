@@ -1,4 +1,6 @@
+import { AmbientBackground } from '@/components/ui/ambient-background';
 
+import { Reveal, ScreenTransition } from '@/components/ui/motion';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
     ActivityIndicator,
@@ -12,7 +14,7 @@ import {
     useColorScheme,
 } from 'react-native';
 
-import { Colors, Fonts, MaxContentWidth, Spacing } from '@/constants/theme';
+import { Colors, Fonts, MaxContentWidth, Spacing, Surfaces } from '@/constants/theme';
 import ClientForm from '@/features/clients/client-form';
 import {
     createClient,
@@ -25,7 +27,18 @@ import type { Client, ClientFormData } from '@/features/clients/types';
 
 type ScreenMode = 'list' | 'add' | 'details' | 'edit';
 
-export default function ClientsScreen() {
+export default function ClientsRoute() {
+  return (
+    <View style={{ flex: 1, backgroundColor: Colors.light.background }}>
+      <AmbientBackground />
+      <ScreenTransition>
+        <ClientsScreen />
+      </ScreenTransition>
+    </View>
+  );
+}
+
+function ClientsScreen() {
   const scheme = useColorScheme();
   const theme = Colors[scheme === 'dark' ? 'dark' : 'light'];
 
@@ -145,7 +158,6 @@ export default function ClientsScreen() {
 
   const contentStyle = [
     styles.screen,
-    { backgroundColor: theme.background },
   ];
 
   if (mode === 'add') {
@@ -299,9 +311,11 @@ export default function ClientsScreen() {
           </View>
         ) : (
           <View style={styles.clientList}>
-            {filteredClients.map((client) => (
+            {filteredClients.map((client, index) => (
+              <Reveal key={client.id} index={index}>
               <Pressable
-                key={client.id}
+                accessibilityRole="button"
+                dataSet={{ qf: 'lift glass' }}
                 onPress={() => openDetails(client)}
                 style={[
                   styles.clientCard,
@@ -325,6 +339,7 @@ export default function ClientsScreen() {
                 </View>
                 <Text style={{ color: theme.muted }}>›</Text>
               </Pressable>
+              </Reveal>
             ))}
           </View>
         )}
@@ -381,10 +396,10 @@ const styles = StyleSheet.create({
   },
   addButton: {
     minHeight: 48,
-    borderRadius: 10,
     alignItems: 'center',
     justifyContent: 'center',
     marginBottom: Spacing.three,
+    borderRadius: 14,
   },
   primaryButtonText: {
     color: '#FFFFFF',
@@ -395,17 +410,18 @@ const styles = StyleSheet.create({
   searchInput: {
     minHeight: 48,
     borderWidth: 1,
-    borderRadius: 10,
     paddingHorizontal: Spacing.three,
     fontFamily: Fonts.sans,
     fontSize: 14,
     marginBottom: Spacing.four,
+    borderRadius: 14,
   },
   emptyCard: {
     borderWidth: 1,
-    borderRadius: 8,
     padding: Spacing.four,
     alignItems: 'center',
+    borderRadius: 18,
+    boxShadow: Surfaces.glass.boxShadow,
   },
   emptyTitle: {
     fontFamily: Fonts.sans,
@@ -427,11 +443,12 @@ const styles = StyleSheet.create({
   },
   clientCard: {
     borderWidth: 1,
-    borderRadius: 8,
     padding: Spacing.three,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+    borderRadius: 18,
+    boxShadow: Surfaces.glass.boxShadow,
   },
   clientInfo: {
     flex: 1,
@@ -454,8 +471,9 @@ const styles = StyleSheet.create({
   },
   detailsCard: {
     borderWidth: 1,
-    borderRadius: 8,
     paddingHorizontal: Spacing.three,
+    borderRadius: 18,
+    boxShadow: Surfaces.glass.boxShadow,
   },
   detailRow: {
     paddingVertical: Spacing.three,
@@ -477,9 +495,9 @@ const styles = StyleSheet.create({
   },
   actionButton: {
     minHeight: 48,
-    borderRadius: 10,
     alignItems: 'center',
     justifyContent: 'center',
+    borderRadius: 14,
   },
 });
 

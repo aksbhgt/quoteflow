@@ -6,6 +6,7 @@
  * client selection, and notes. Shows a live totals summary.
  */
 
+import { Reveal } from '@/components/ui/motion';
 import { useState } from "react";
 import {
   Alert,
@@ -21,7 +22,7 @@ import {
   View,
 } from "react-native";
 
-import { Colors, Fonts, Spacing } from "@/constants/theme";
+import { Colors, Fonts, Spacing, MaxContentWidth, Surfaces } from '@/constants/theme';
 import type { Client } from "@/features/clients/types";
 import { calcItemTotal, calcTotalsFromRaw } from "./calculations";
 import { formatINR, formatPercent } from "./formatting";
@@ -563,12 +564,14 @@ function Section({
   theme: (typeof Colors)[keyof typeof Colors];
 }) {
   return (
-    <View style={styles.section}>
+    <Reveal>
+    <View dataSet={{ qf: 'glass' }} style={styles.section}>
       <Text style={[styles.sectionTitle, { color: theme.textSecondary }]}>
         {title.toUpperCase()}
       </Text>
       {children}
     </View>
+    </Reveal>
   );
 }
 
@@ -606,6 +609,9 @@ const styles = StyleSheet.create({
   container: {
     padding: Spacing.three,
     paddingBottom: Spacing.six,
+    width: '100%',
+    maxWidth: MaxContentWidth,
+    alignSelf: 'center',
   },
   heading: {
     fontFamily: Fonts.sans,
@@ -621,6 +627,9 @@ const styles = StyleSheet.create({
   },
   section: {
     marginBottom: Spacing.four,
+    ...Surfaces.glass,
+    borderRadius: 18,
+    padding: Spacing.three,
   },
   sectionTitle: {
     fontFamily: Fonts.sans,
@@ -647,11 +656,11 @@ const styles = StyleSheet.create({
   input: {
     minHeight: 48,
     borderWidth: 1,
-    borderRadius: 10,
     paddingHorizontal: Spacing.three,
     paddingVertical: Spacing.two,
     fontFamily: Fonts.sans,
     fontSize: 15,
+    borderRadius: 14,
   },
   notesInput: {
     minHeight: 100,
@@ -758,9 +767,10 @@ const styles = StyleSheet.create({
   },
   totalsCard: {
     borderWidth: 1,
-    borderRadius: 16,
     padding: Spacing.three,
     marginBottom: Spacing.four,
+    borderRadius: 18,
+    boxShadow: Surfaces.raised.boxShadow,
   },
   totalsRow: {
     flexDirection: "row",
@@ -792,9 +802,9 @@ const styles = StyleSheet.create({
   formBtn: {
     flex: 1,
     minHeight: 48,
-    borderRadius: 10,
     alignItems: "center",
     justifyContent: "center",
+    borderRadius: 14,
   },
   cancelFormBtn: {
     borderWidth: 1,
