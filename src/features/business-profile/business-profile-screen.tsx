@@ -1,7 +1,6 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import {
   ActivityIndicator,
-  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -10,7 +9,8 @@ import {
   useColorScheme,
 } from 'react-native';
 
-import { Colors, Fonts, MaxContentWidth, Spacing } from '@/constants/theme';
+import { Reveal } from '@/components/ui/motion';
+import { Colors, Fonts, MaxContentWidth, Spacing, Surfaces } from '@/constants/theme';
 import {
   businessProfileFormDataFromRemote,
   BusinessProfileVersionConflictError,
@@ -20,6 +20,7 @@ import {
 import { useAuth } from '@/features/auth/auth-context';
 import { INDIA_STATE_CODES } from '../invoices/types';
 import type { GSTRegistrationStatus } from '../invoices/types';
+import { BusinessCard } from './business-card';
 import BusinessProfileForm from './business-profile-form';
 import { cacheBusinessProfile } from './business-profile-storage';
 import type { BusinessProfile, BusinessProfileFormData } from './types';
@@ -49,7 +50,12 @@ function formDataFromProfile(
   };
 }
 
-export default function BusinessProfileScreen() {
+type Props = {
+  /** Account actions shown after the profile, inside the same scroll area. */
+  footer?: ReactNode;
+};
+
+export default function BusinessProfileScreen({ footer }: Props) {
   const scheme = useColorScheme();
   const theme = Colors[scheme === 'dark' ? 'dark' : 'light'];
   const { user, syncLocalProfile } = useAuth();
@@ -149,24 +155,26 @@ export default function BusinessProfileScreen() {
 
   const contentStyle = [
     styles.screen,
-    { backgroundColor: theme.background },
   ];
 
   if (loading) {
     return (
-      <View style={[contentStyle, styles.centered]}>
-        <ActivityIndicator color={theme.accent} />
-        <Text style={[styles.loadingText, { color: theme.textSecondary }]}>
-          Loading business profile...
-        </Text>
-      </View>
+      <ScrollView style={contentStyle} contentContainerStyle={styles.content}>
+        <View style={styles.centered}>
+          <ActivityIndicator color={theme.accent} />
+          <Text style={[styles.loadingText, { color: theme.textSecondary }]}>
+            Loading business profile...
+          </Text>
+        </View>
+        {footer}
+      </ScrollView>
     );
   }
 
   if (loadError) {
     return (
       <View style={contentStyle}>
-        <View style={styles.content}>
+        <ScrollView contentContainerStyle={styles.content}>
           <Text style={[styles.heading, { color: theme.text }]}>
             Business profile
           </Text>
@@ -181,7 +189,8 @@ export default function BusinessProfileScreen() {
             style={[styles.primaryButton, { backgroundColor: theme.accent }]}>
             <Text style={styles.primaryButtonText}>Retry</Text>
           </Pressable>
-        </View>
+          {footer}
+        </ScrollView>
       </View>
     );
   }
@@ -225,7 +234,19 @@ export default function BusinessProfileScreen() {
           Your saved business identity and GST registration details.
         </Text>
 
+        <Reveal>
+          <BusinessCard
+            businessName={profile.businessName}
+            ownerName={profile.ownerName}
+            registration={REGISTRATION_LABELS[profile.registrationStatus]}
+            gstin={profile.gstin}
+            state={`${stateName} (${profile.stateCode})`}
+          />
+        </Reveal>
+
+        <Reveal index={1}>
         <View
+          dataSet={{ qf: 'glass' }}
           style={[
             styles.detailsCard,
             {
@@ -248,6 +269,7 @@ export default function BusinessProfileScreen() {
             theme={theme}
           />
         </View>
+        </Reveal>
 
         <Pressable
           accessibilityRole="button"
@@ -255,6 +277,7 @@ export default function BusinessProfileScreen() {
           style={[styles.primaryButton, { backgroundColor: theme.accent }]}>
           <Text style={styles.primaryButtonText}>Edit profile</Text>
         </Pressable>
+        {footer}
       </ScrollView>
     </View>
   );
@@ -291,7 +314,7 @@ const styles = StyleSheet.create({
     width: '100%',
     maxWidth: MaxContentWidth,
     alignSelf: 'center',
-    paddingTop: Platform.OS === 'web' ? Spacing.six + Spacing.four : Spacing.five,
+    paddingTop: Spacing.four,
     paddingBottom: Spacing.six,
   },
   centered: {
@@ -316,11 +339,11 @@ const styles = StyleSheet.create({
     marginBottom: Spacing.four,
   },
   detailsCard: {
-    borderWidth: 1,
-    borderRadius: 8,
     padding: Spacing.four,
     marginBottom: Spacing.three,
     gap: Spacing.three,
+    ...Surfaces.glass,
+    borderRadius: 20,
   },
   detailRow: {
     gap: Spacing.one,
@@ -337,10 +360,10 @@ const styles = StyleSheet.create({
   },
   primaryButton: {
     minHeight: 48,
-    borderRadius: 6,
     alignItems: 'center',
     justifyContent: 'center',
     paddingHorizontal: Spacing.three,
+    borderRadius: 14,
   },
   primaryButtonText: {
     color: '#FFFFFF',

@@ -1,3 +1,5 @@
+import { AmbientBackground } from '@/components/ui/ambient-background';
+import { ScreenTransition } from '@/components/ui/motion';
 import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 /**
  * DocumentsScreen
@@ -40,7 +42,7 @@ import {
   sharePdfHtml,
 } from '@/features/documents/pdf-export';
 
-import { Colors, Fonts, MaxContentWidth, Spacing } from '@/constants/theme';
+import { Colors, Fonts, MaxContentWidth, Spacing, Surfaces } from '@/constants/theme';
 import { cacheBusinessProfile, getBusinessProfile } from '@/features/business-profile/business-profile-storage';
 import type { BusinessProfile } from '@/features/business-profile/types';
 import {
@@ -130,7 +132,18 @@ const DOC_TYPE_LABELS: Record<Invoice['documentType'], string> = {
 
 // ─── Component ──────────────────────────────────────────────────────────────
 
-export default function DocumentsScreen() {
+export default function DocumentsRoute() {
+  return (
+    <View style={{ flex: 1, backgroundColor: Colors.light.background }}>
+      <AmbientBackground />
+      <ScreenTransition>
+        <DocumentsScreen />
+      </ScreenTransition>
+    </View>
+  );
+}
+
+function DocumentsScreen() {
   const params = useLocalSearchParams<{ tab?: string }>();
   const router = useRouter();
   const scheme = useColorScheme();
@@ -594,7 +607,7 @@ export default function DocumentsScreen() {
 
   // ── Render ────────────────────────────────────────────────────────────────
 
-  const screenStyle = [styles.screen, { backgroundColor: theme.background }];
+  const screenStyle = [styles.screen];
 
   // ── Quotation sub-screens ─────────────────────────────────────────────────
 
@@ -1740,10 +1753,10 @@ const styles = StyleSheet.create({
   },
   addBtn: {
     minHeight: 48,
-    borderRadius: 6,
     alignItems: 'center',
     justifyContent: 'center',
     marginBottom: Spacing.three,
+    borderRadius: 14,
   },
   addBtnFlex: {
     flex: 1,
@@ -1758,11 +1771,11 @@ const styles = StyleSheet.create({
   searchInput: {
     minHeight: 48,
     borderWidth: 1,
-    borderRadius: 6,
     paddingHorizontal: Spacing.three,
     fontFamily: Fonts.sans,
     fontSize: 14,
     marginBottom: Spacing.four,
+    borderRadius: 14,
   },
   errorRetry: {
     fontFamily: Fonts.sans,
@@ -1777,8 +1790,9 @@ const styles = StyleSheet.create({
   },
   card: {
     borderWidth: 1,
-    borderRadius: 8,
     padding: Spacing.three,
+    borderRadius: 18,
+    boxShadow: Surfaces.glass.boxShadow,
   },
   cardTop: {
     flexDirection: 'row',
@@ -1822,9 +1836,10 @@ const styles = StyleSheet.create({
   },
   emptyCard: {
     borderWidth: 1,
-    borderRadius: 8,
     padding: Spacing.four,
     alignItems: 'center',
+    borderRadius: 18,
+    boxShadow: Surfaces.glass.boxShadow,
   },
   emptyTitle: {
     fontFamily: Fonts.sans,
@@ -1875,8 +1890,9 @@ const styles = StyleSheet.create({
   },
   detailCard: {
     borderWidth: 1,
-    borderRadius: 8,
     padding: Spacing.three,
+    borderRadius: 18,
+    boxShadow: Surfaces.glass.boxShadow,
   },
   detailPrimary: {
     fontFamily: Fonts.sans,
@@ -1954,10 +1970,11 @@ const styles = StyleSheet.create({
   },
   profileNotice: {
     borderWidth: 1,
-    borderRadius: 8,
     padding: Spacing.three,
     marginBottom: Spacing.three,
     gap: Spacing.two,
+    borderRadius: 18,
+    boxShadow: Surfaces.glass.boxShadow,
   },
   profileNoticeTitle: {
     fontFamily: Fonts.sans,
@@ -1986,9 +2003,9 @@ const styles = StyleSheet.create({
   },
   actionBtn: {
     minHeight: 48,
-    borderRadius: 6,
     alignItems: 'center',
     justifyContent: 'center',
+    borderRadius: 14,
   },
   actionBtnTextPrimary: {
     color: '#FFFFFF',

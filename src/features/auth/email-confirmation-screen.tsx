@@ -3,7 +3,9 @@ import { Pressable, StyleSheet, Text, View, useColorScheme } from 'react-native'
 import { Link, useLocalSearchParams } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
-import { Colors, Fonts, Spacing } from '@/constants/theme';
+import { AmbientBackground } from '@/components/ui/ambient-background';
+import { Reveal } from '@/components/ui/motion';
+import { Colors, Fonts, Spacing, Surfaces } from '@/constants/theme';
 
 import { useAuth } from './auth-context';
 
@@ -86,7 +88,9 @@ export default function EmailConfirmationScreen() {
 
   return (
     <SafeAreaView style={[styles.safeArea, { backgroundColor: theme.background }]}>
+      <AmbientBackground />
       <View style={styles.container}>
+        <Reveal style={styles.card}>
         <Text
           accessibilityRole={hasError ? 'alert' : 'status'}
           style={[styles.message, { color: hasError ? theme.accent : theme.text }]}>
@@ -99,6 +103,7 @@ export default function EmailConfirmationScreen() {
             </Text>
           </Pressable>
         </Link>
+        </Reveal>
       </View>
     </SafeAreaView>
   );
@@ -112,6 +117,15 @@ const styles = StyleSheet.create({
     flex: 1,
     justifyContent: 'center',
     padding: Spacing.three,
+  },
+  card: {
+    ...Surfaces.glass,
+    ...Surfaces.raised,
+    width: '100%',
+    maxWidth: 440,
+    alignSelf: 'center',
+    borderRadius: 24,
+    padding: Spacing.four,
   },
   message: {
     fontFamily: Fonts.sans,

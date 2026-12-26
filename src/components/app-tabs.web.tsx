@@ -9,7 +9,7 @@ import {
 import type { ComponentProps } from "react";
 import { Pressable, StyleSheet, useWindowDimensions, View } from "react-native";
 
-import { Colors, MaxContentWidth, Spacing } from "@/constants/theme";
+import { MaxContentWidth, Spacing, Surfaces } from "@/constants/theme";
 
 import { BrandLogo } from "./brand-logo";
 import { ThemedText } from "./themed-text";
@@ -53,14 +53,20 @@ type TabButtonProps = Omit<TabTriggerSlotProps, "ref"> &
 
 export function TabButton({ children, isFocused, ...props }: TabButtonProps) {
   return (
-    <Pressable {...props} style={({ pressed }) => pressed && styles.pressed}>
+    <Pressable
+      {...props}
+      accessibilityRole="tab"
+      aria-selected={isFocused}
+      style={({ pressed }) => [styles.tabButton, pressed && styles.pressed]}
+    >
       <ThemedView
-        type={isFocused ? "backgroundSelected" : "backgroundElement"}
-        style={styles.tabButtonView}
+        type={isFocused ? "accent" : "backgroundElement"}
+        style={[styles.tabButtonView, !isFocused && styles.tabIdle]}
       >
         <ThemedText
           type="small"
-          themeColor={isFocused ? "accent" : "textSecondary"}
+          themeColor={isFocused ? "backgroundElement" : "textSecondary"}
+          numberOfLines={1}
         >
           {children}
         </ThemedText>
@@ -74,7 +80,11 @@ export function CustomTabList(props: TabListProps) {
 
   return (
     <View {...props} style={styles.tabListContainer}>
-      <ThemedView type="backgroundElement" style={styles.innerContainer}>
+      <ThemedView
+        type="backgroundElement"
+        dataSet={{ qf: "glass" }}
+        style={[styles.innerContainer, width < 600 && styles.innerNarrow]}
+      >
         {width >= 600 && (
           <View style={styles.brandLockup}>
             <BrandLogo size={24} />
@@ -106,8 +116,7 @@ const styles = StyleSheet.create({
     paddingVertical: Spacing.two,
     paddingHorizontal: Spacing.three,
     borderRadius: Spacing.five,
-    borderWidth: 1,
-    borderColor: Colors.light.outlineSoft,
+    ...Surfaces.glass,
     flexDirection: "row",
     alignItems: "center",
     flexGrow: 1,
@@ -121,12 +130,23 @@ const styles = StyleSheet.create({
     marginRight: "auto",
   },
   brandText: {},
+  innerNarrow: {
+    paddingHorizontal: Spacing.two,
+    gap: Spacing.one,
+  },
+  tabButton: {
+    flexGrow: 1,
+  },
+  tabIdle: {
+    backgroundColor: "transparent",
+  },
   pressed: {
     opacity: 0.7,
   },
   tabButtonView: {
-    paddingVertical: Spacing.one,
+    alignItems: "center",
+    paddingVertical: Spacing.two,
     paddingHorizontal: Spacing.two,
-    borderRadius: Spacing.three,
+    borderRadius: Spacing.four,
   },
 });

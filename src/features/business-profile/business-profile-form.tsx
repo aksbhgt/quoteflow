@@ -309,7 +309,7 @@ const styles = StyleSheet.create({
     maxWidth: MaxContentWidth,
     alignSelf: 'center',
     paddingHorizontal: Spacing.three,
-    paddingTop: Platform.OS === 'web' ? Spacing.six + Spacing.four : Spacing.five,
+    paddingTop: Spacing.four,
     paddingBottom: Spacing.six,
   },
   heading: {

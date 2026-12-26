@@ -4,11 +4,12 @@ import {
   Pressable,
   StyleSheet,
   Text,
-  View,
   useColorScheme,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
+import { AmbientBackground } from '@/components/ui/ambient-background';
+import { Reveal } from '@/components/ui/motion';
 import { Colors, Fonts, MaxContentWidth, Spacing } from '@/constants/theme';
 import BusinessProfileForm from '@/features/business-profile/business-profile-form';
 import { saveBusinessProfile } from '@/features/business-profile/business-profile-storage';
@@ -83,7 +84,8 @@ export default function BootstrapScreen() {
   if (accountStatus === 'error') {
     return (
       <SafeAreaView style={[styles.safeArea, { backgroundColor: theme.background }]}>
-        <View style={styles.errorContainer}>
+        <AmbientBackground />
+        <Reveal style={styles.errorContainer}>
           <Text style={[styles.title, { color: theme.text }]}>
             Account setup needs attention
           </Text>
@@ -111,21 +113,22 @@ export default function BootstrapScreen() {
               Sign out
             </Text>
           </Pressable>
-        </View>
+        </Reveal>
       </SafeAreaView>
     );
   }
 
   return (
     <SafeAreaView style={[styles.safeArea, { backgroundColor: theme.background }]}>
-      <View style={styles.header}>
+      <AmbientBackground />
+      <Reveal style={styles.header}>
         <Text style={[styles.title, { color: theme.text }]}>
           Set up your business
         </Text>
         <Text style={[styles.subtitle, { color: theme.textSecondary }]}>
           This profile will be linked to your authenticated QuoteFlow account.
         </Text>
-      </View>
+      </Reveal>
       <BusinessProfileForm
         initialValues={localProfile ? profileFormData(localProfile) : EMPTY_PROFILE}
         onSubmit={submit}
@@ -190,9 +193,9 @@ const styles = StyleSheet.create({
   },
   button: {
     minHeight: 48,
-    borderRadius: 6,
     alignItems: 'center',
     justifyContent: 'center',
+    borderRadius: 14,
   },
   buttonText: {
     color: '#FFFFFF',

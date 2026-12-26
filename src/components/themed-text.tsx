@@ -35,11 +35,13 @@ export function ThemedText({
 const styles = StyleSheet.create({
   small: {
     fontFamily: Fonts.sansMedium,
+    fontWeight: "500",
     fontSize: 14,
     lineHeight: 20,
   },
   smallBold: {
     fontFamily: Fonts.rounded,
+    fontWeight: "600",
     fontSize: 14,
     lineHeight: 20,
   },
@@ -50,27 +52,32 @@ const styles = StyleSheet.create({
   },
   title: {
     fontFamily: Fonts.serif,
+    fontWeight: "700",
     fontSize: 48,
     lineHeight: 52,
   },
   subtitle: {
     fontFamily: Fonts.rounded,
+    fontWeight: "600",
     fontSize: 32,
     lineHeight: 44,
   },
   link: {
     fontFamily: Fonts.sansMedium,
+    fontWeight: "500",
     lineHeight: 30,
     fontSize: 14,
   },
   linkPrimary: {
     fontFamily: Fonts.sansMedium,
+    fontWeight: "500",
     lineHeight: 30,
     fontSize: 14,
     color: "#0F766E",
   },
   code: {
     fontFamily: Fonts.mono,
+    fontWeight: "500",
     fontSize: 12,
   },
 });

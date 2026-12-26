@@ -10,7 +10,9 @@ import {
 import { SafeAreaView } from "react-native-safe-area-context";
 
 import { BrandLogo } from "@/components/brand-logo";
-import { Colors, Fonts } from "@/constants/theme";
+import { AmbientBackground } from "@/components/ui/ambient-background";
+import { Reveal, ScreenTransition } from "@/components/ui/motion";
+import { Colors, Fonts, Surfaces } from "@/constants/theme";
 import { useAuth } from "@/features/auth/auth-context";
 
 function getGreeting(hour: number): string {
@@ -30,6 +32,8 @@ export default function HomeScreen() {
 
   return (
     <SafeAreaView style={[styles.safe, { backgroundColor: c.background }]}>
+      <AmbientBackground />
+      <ScreenTransition>
       <ScrollView
         contentContainerStyle={styles.content}
         showsVerticalScrollIndicator={false}
@@ -45,7 +49,7 @@ export default function HomeScreen() {
         </View>
 
         {/* Greeting */}
-        <View style={styles.greeting}>
+        <Reveal style={styles.greeting}>
           <Text style={[styles.eyebrow, { color: c.accent }]}>
             YOUR WORKSPACE
           </Text>
@@ -55,10 +59,11 @@ export default function HomeScreen() {
           <Text style={[styles.subtitle, { color: c.textSecondary }]}>
             Ready to take care of business?
           </Text>
-        </View>
+        </Reveal>
 
         {/* Feature card */}
-        <View style={styles.balanceCard}>
+        <Reveal index={1}>
+        <View dataSet={{ qf: "hero" }} style={styles.balanceCard}>
           <Text style={styles.cardEyebrow}>QUOTE AND INVOICE MANAGEMENT</Text>
 
           <Text style={styles.cardHeading}>Everything starts</Text>
@@ -69,6 +74,8 @@ export default function HomeScreen() {
             <BrandLogo size={36} style={styles.cardMarkLogo} />
           </View>
         </View>
+
+        </Reveal>
 
         {/* Create new */}
         <View style={styles.sectionHeader}>
@@ -81,10 +88,11 @@ export default function HomeScreen() {
           </Text>
         </View>
 
-        <View style={styles.actions}>
+        <Reveal index={2} style={styles.actions}>
           <Pressable
             accessibilityRole="button"
             accessibilityLabel="Create quotation"
+            dataSet={{ qf: "lift" }}
             onPress={() =>
               router.navigate({
                 pathname: "/documents",
@@ -118,6 +126,7 @@ export default function HomeScreen() {
           <Pressable
             accessibilityRole="button"
             accessibilityLabel="Create invoice"
+            dataSet={{ qf: "lift" }}
             onPress={() =>
               router.navigate({
                 pathname: "/documents",
@@ -145,7 +154,7 @@ export default function HomeScreen() {
               Create a record of work billed.
             </Text>
           </Pressable>
-        </View>
+        </Reveal>
 
         {/* Recent documents */}
         <View style={styles.sectionHeader}>
@@ -190,6 +199,7 @@ export default function HomeScreen() {
           QUOTEFLOW · BUILT FOR BUSINESS
         </Text>
       </ScrollView>
+      </ScreenTransition>
     </SafeAreaView>
   );
 }
@@ -216,12 +226,14 @@ const styles = StyleSheet.create({
 
   brand: {
     fontFamily: Fonts.serif,
+    fontWeight: "700",
     fontSize: 27,
     letterSpacing: -1.2,
   },
 
   tagline: {
     fontFamily: Fonts.sansMedium,
+    fontWeight: "500",
     fontSize: 9,
     letterSpacing: 1.7,
     marginTop: 4,
@@ -236,6 +248,7 @@ const styles = StyleSheet.create({
 
   eyebrow: {
     fontFamily: Fonts.sansMedium,
+    fontWeight: "500",
     fontSize: 10,
     letterSpacing: 2,
     marginBottom: 12,
@@ -243,6 +256,7 @@ const styles = StyleSheet.create({
 
   heading: {
     fontFamily: Fonts.serif,
+    fontWeight: "700",
     fontSize: 38,
     letterSpacing: -1.5,
   },
@@ -266,6 +280,7 @@ const styles = StyleSheet.create({
   cardEyebrow: {
     color: "#C8DCD5",
     fontFamily: Fonts.sansMedium,
+    fontWeight: "500",
     fontSize: 9,
     letterSpacing: 1.8,
     marginBottom: 22,
@@ -274,6 +289,7 @@ const styles = StyleSheet.create({
   cardHeading: {
     color: "#FFFFFF",
     fontFamily: Fonts.rounded,
+    fontWeight: "600",
     fontSize: 27,
     letterSpacing: -0.7,
   },
@@ -291,6 +307,7 @@ const styles = StyleSheet.create({
   cardFooterText: {
     color: "#C8DCD5",
     fontFamily: Fonts.sansMedium,
+    fontWeight: "500",
     fontSize: 9,
     letterSpacing: 1.5,
   },
@@ -310,12 +327,14 @@ const styles = StyleSheet.create({
 
   sectionTitle: {
     fontFamily: Fonts.rounded,
+    fontWeight: "600",
     fontSize: 19,
     letterSpacing: -0.4,
   },
 
   sectionCaption: {
     fontFamily: Fonts.sansMedium,
+    fontWeight: "500",
     fontSize: 9,
     letterSpacing: 1.5,
   },
@@ -332,6 +351,7 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderRadius: 22,
     padding: 20,
+    boxShadow: Surfaces.glass.boxShadow,
   },
 
   actionIcon: {
@@ -352,6 +372,7 @@ const styles = StyleSheet.create({
 
   actionTitle: {
     fontFamily: Fonts.rounded,
+    fontWeight: "600",
     fontSize: 16,
   },
 
@@ -367,6 +388,7 @@ const styles = StyleSheet.create({
     borderRadius: 22,
     padding: 30,
     alignItems: "center",
+    boxShadow: Surfaces.glass.boxShadow,
   },
 
   emptyIcon: {
@@ -380,11 +402,13 @@ const styles = StyleSheet.create({
 
   emptyIconText: {
     fontFamily: Fonts.sansMedium,
+    fontWeight: "500",
     fontSize: 21,
   },
 
   emptyTitle: {
     fontFamily: Fonts.rounded,
+    fontWeight: "600",
     fontSize: 16,
   },
 
@@ -399,6 +423,7 @@ const styles = StyleSheet.create({
 
   footer: {
     fontFamily: Fonts.sansMedium,
+    fontWeight: "500",
     textAlign: "center",
     fontSize: 9,
     letterSpacing: 1.5,

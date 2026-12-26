@@ -267,11 +267,11 @@ const styles = StyleSheet.create({
   input: {
     minHeight: 48,
     borderWidth: 1,
-    borderRadius: 10,
     paddingHorizontal: Spacing.three,
     paddingVertical: Spacing.two,
     fontFamily: Fonts.sans,
     fontSize: 15,
+    borderRadius: 14,
   },
   multilineInput: {
     minHeight: 80,
@@ -315,6 +315,7 @@ const styles = StyleSheet.create({
   },
   cancelBtn: {
     borderWidth: 1,
+    borderRadius: 14,
   },
   cancelText: {
     fontFamily: Fonts.sans,
