@@ -71,6 +71,20 @@ describe('client remote storage', () => {
     });
   });
 
+  it('surfaces backend delete failures without reporting success', async () => {
+    const { ApiRequestError } = jest.requireActual('../../auth/api-client');
+    mockApiRequest.mockRejectedValue(new ApiRequestError(500, 'Database unavailable.', 'INTERNAL_ERROR'));
+    await expect(deleteClient('c1', 2)).rejects.toMatchObject({
+      status: 500,
+      code: 'INTERNAL_ERROR',
+      message: 'Database unavailable.',
+    });
+    expect(getClientApiErrorMessage(
+      new ApiRequestError(401, 'Sign in again.', 'UNAUTHENTICATED'),
+      'fallback'
+    )).toBe('Sign in again.');
+  });
+
   it('rejects invalid payload locally', async () => {
     await expect(createClient({ ...clientPayload, name: '' })).rejects.toMatchObject({ name: 'ClientValidationError' });
     expect(mockApiRequest).not.toHaveBeenCalled();

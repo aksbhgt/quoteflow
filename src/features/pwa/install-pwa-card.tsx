@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { Colors, Fonts, Spacing } from '@/constants/theme';
 
@@ -17,18 +17,20 @@ export function InstallPwaCard({ theme, compact = false }: Props) {
     installed,
     canPrompt,
     showIosInstructions,
-    showAndroidFallback,
+    isAndroid,
     installing,
     promptInstall,
   } = usePwaInstall();
   const [showInstructions, setShowInstructions] = useState(false);
+
+  // Native Expo app is already installed; PWA prompt is web-only.
+  if (Platform.OS !== 'web') return null;
 
   const uiState = getPwaInstallUiState({
     isSupportedPlatform,
     installed,
     canPrompt,
     showIosInstructions,
-    showAndroidFallback,
   });
 
   if (uiState === 'hidden') return null;
@@ -37,11 +39,19 @@ export function InstallPwaCard({ theme, compact = false }: Props) {
     return (
       <View
         testID="pwa-installed"
-        style={[styles.card, { borderColor: theme.outlineSoft, backgroundColor: theme.backgroundElement }]}>
-        <Text style={[styles.title, { color: theme.text }]}>App installed</Text>
-        <Text style={[styles.body, { color: theme.textSecondary }]}>
-          QuoteFlow is installed on this device.
-        </Text>
+        style={[styles.card, { borderColor: theme.outlineSoft, backgroundColor: theme.backgroundElement }]}
+      >
+        <View style={styles.row}>
+          <View style={[styles.iconBadge, { backgroundColor: theme.backgroundSelected, borderColor: theme.border }]}>
+            <Text style={[styles.iconBadgeText, { color: theme.accent }]}>✓</Text>
+          </View>
+          <View style={styles.copy}>
+            <Text style={[styles.title, { color: theme.text }]}>QuoteFlow installed</Text>
+            <Text style={[styles.body, { color: theme.textSecondary }]}>
+              QuoteFlow is installed on this device and ready for quick access.
+            </Text>
+          </View>
+        </View>
       </View>
     );
   }
@@ -50,15 +60,18 @@ export function InstallPwaCard({ theme, compact = false }: Props) {
     return (
       <View style={[styles.card, { borderColor: theme.outlineSoft, backgroundColor: theme.backgroundElement }]}>
         <View style={styles.row}>
+          <View style={[styles.iconBadge, { backgroundColor: theme.backgroundSelected, borderColor: theme.border }]}>
+            <Text style={[styles.iconBadgeText, { color: theme.accent }]}>↓</Text>
+          </View>
           <View style={styles.copy}>
             <Text style={[styles.title, { color: theme.text }]}>Install QuoteFlow</Text>
             <Text style={[styles.body, { color: theme.textSecondary }]}>
-              Add the app to your device for quicker access.
+              Install QuoteFlow on your device for quick access.
             </Text>
           </View>
           <Pressable
             accessibilityRole="button"
-            accessibilityLabel="Install QuoteFlow"
+            accessibilityLabel="Install QuoteFlow app"
             disabled={installing}
             onPress={() => void promptInstall()}
             style={({ pressed }) => [
@@ -67,8 +80,9 @@ export function InstallPwaCard({ theme, compact = false }: Props) {
                 backgroundColor: theme.accent,
                 opacity: installing ? 0.7 : pressed ? 0.85 : 1,
               },
-            ]}>
-            <Text style={styles.buttonText}>{installing ? 'Installing...' : 'Install'}</Text>
+            ]}
+          >
+            <Text style={styles.buttonText}>{installing ? 'Installing...' : 'Install app'}</Text>
           </Pressable>
         </View>
       </View>
@@ -78,78 +92,69 @@ export function InstallPwaCard({ theme, compact = false }: Props) {
   if (uiState === 'ios-instructions') {
     return (
       <View style={[styles.card, { borderColor: theme.outlineSoft, backgroundColor: theme.backgroundElement }]}>
-        <View style={styles.row}>
-          <View style={styles.copy}>
-            <Text style={[styles.title, { color: theme.text }]}>Install QuoteFlow</Text>
-            <Text style={[styles.body, { color: theme.textSecondary }]}>
-              On iPhone/iPad: tap Share, then “Add to Home Screen”.
-            </Text>
-          </View>
-          {!compact ? (
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel={showInstructions ? 'Hide install instructions' : 'Show install instructions'}
-              onPress={() => setShowInstructions((v) => !v)}
-              style={({ pressed }) => [
-                styles.secondaryButton,
-                { borderColor: theme.outline, opacity: pressed ? 0.8 : 1 },
-              ]}>
-              <Text style={[styles.secondaryButtonText, { color: theme.accent }]}>
-                {showInstructions ? 'Hide' : 'How'}
-              </Text>
-            </Pressable>
-          ) : null}
+        <View style={styles.copy}>
+          <Text style={[styles.title, { color: theme.text }]}>Install QuoteFlow</Text>
+          <Text style={[styles.body, { color: theme.textSecondary }]}>
+            Install QuoteFlow on your device for quick access.
+          </Text>
         </View>
-        {(showInstructions || compact) ? (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={showInstructions ? 'Hide install instructions' : 'Show install instructions'}
+          onPress={() => setShowInstructions((v) => !v)}
+          style={({ pressed }) => [
+            styles.button,
+            styles.secondaryButton,
+            { borderColor: theme.outline, opacity: pressed ? 0.8 : 1 },
+          ]}
+        >
+          <Text style={[styles.secondaryButtonText, { color: theme.accent }]}>
+            {showInstructions ? 'Hide steps' : 'How to install'}
+          </Text>
+        </Pressable>
+        {showInstructions ? (
           <Text style={[styles.instructions, { color: theme.textSecondary }]}>
-            1. Tap the Share button in Safari.
-            {'\n'}2. Scroll and tap “Add to Home Screen”.
-            {'\n'}3. Tap “Add” to install QuoteFlow.
+            In Safari, tap the Share button, then tap “Add to Home Screen”.
           </Text>
         ) : null}
       </View>
     );
   }
 
-  if (uiState === 'android-fallback') {
-    return (
-      <View
-        testID="pwa-android-fallback"
-        style={[styles.card, { borderColor: theme.outlineSoft, backgroundColor: theme.backgroundElement }]}>
-        <View style={styles.row}>
-          <View style={styles.copy}>
-            <Text style={[styles.title, { color: theme.text }]}>Install QuoteFlow</Text>
-            <Text style={[styles.body, { color: theme.textSecondary }]}>
-              In Chrome, open the menu then tap “Install app” or “Add to Home screen”.
-            </Text>
-          </View>
-          {!compact ? (
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel={showInstructions ? 'Hide install instructions' : 'Show install instructions'}
-              onPress={() => setShowInstructions((v) => !v)}
-              style={({ pressed }) => [
-                styles.secondaryButton,
-                { borderColor: theme.outline, opacity: pressed ? 0.8 : 1 },
-              ]}>
-              <Text style={[styles.secondaryButtonText, { color: theme.accent }]}>
-                {showInstructions ? 'Hide' : 'How'}
-              </Text>
-            </Pressable>
-          ) : null}
+  // Manual fallback (desktop or Android before prompt is available).
+  return (
+    <View style={[styles.card, { borderColor: theme.outlineSoft, backgroundColor: theme.backgroundElement }]}>
+      <View style={styles.row}>
+        <View style={[styles.iconBadge, { backgroundColor: theme.backgroundSelected, borderColor: theme.border }]}>
+          <Text style={[styles.iconBadgeText, { color: theme.accent }]}>↓</Text>
         </View>
-        {(showInstructions || compact) ? (
-          <Text style={[styles.instructions, { color: theme.textSecondary }]}>
-            1. Open the Chrome menu (⋮).
-            {'\n'}2. Tap “Install app” or “Add to Home screen”.
-            {'\n'}3. Confirm to install QuoteFlow.
+        <View style={styles.copy}>
+          <Text style={[styles.title, { color: theme.text }]}>Install QuoteFlow</Text>
+          <Text style={[styles.body, { color: theme.textSecondary }]}>
+            Install QuoteFlow on your device for quick access.
           </Text>
-        ) : null}
+        </View>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={showInstructions ? 'Hide install instructions' : 'Show install instructions'}
+          onPress={() => setShowInstructions((v) => !v)}
+          style={({ pressed }) => [
+            styles.button,
+            { backgroundColor: theme.accent, opacity: pressed ? 0.85 : 1 },
+          ]}
+        >
+          <Text style={styles.buttonText}>{showInstructions ? 'Hide steps' : 'Install app'}</Text>
+        </Pressable>
       </View>
-    );
-  }
-
-  return null;
+      {showInstructions ? (
+        <Text style={[styles.instructions, { color: theme.textSecondary }]}>
+          {isAndroid
+            ? 'In Chrome, open the browser menu and tap “Install app” or “Add to Home screen”.'
+            : 'In your browser menu, choose “Install app” or “Install QuoteFlow”. If you do not see it, make sure you are using a supported browser.'}
+        </Text>
+      ) : null}
+    </View>
+  );
 }
 
 const styles = StyleSheet.create({
@@ -165,6 +170,19 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     gap: Spacing.two,
   },
+  iconBadge: {
+    width: 36,
+    height: 36,
+    borderRadius: 10,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  iconBadgeText: {
+    fontFamily: Fonts.sans,
+    fontSize: 16,
+    fontWeight: '700',
+  },
   copy: {
     flex: 1,
     gap: 4,
@@ -172,7 +190,7 @@ const styles = StyleSheet.create({
   title: {
     fontFamily: Fonts.sans,
     fontSize: 14,
-    fontWeight: '700',
+    fontWeight: '600',
   },
   body: {
     fontFamily: Fonts.sans,
@@ -181,30 +199,27 @@ const styles = StyleSheet.create({
   },
   instructions: {
     fontFamily: Fonts.sans,
-    fontSize: 12,
+    fontSize: 13,
     lineHeight: 18,
     marginTop: 4,
   },
   button: {
-    minHeight: 40,
-    paddingHorizontal: 14,
+    minHeight: 36,
+    paddingHorizontal: Spacing.two,
     borderRadius: 10,
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  secondaryButton: {
+    alignSelf: 'flex-start',
+    borderWidth: 1,
+    backgroundColor: 'transparent',
   },
   buttonText: {
     color: '#FFFFFF',
     fontFamily: Fonts.sans,
     fontSize: 13,
-    fontWeight: '700',
-  },
-  secondaryButton: {
-    minHeight: 40,
-    paddingHorizontal: 12,
-    borderRadius: 10,
-    borderWidth: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
+    fontWeight: '600',
   },
   secondaryButtonText: {
     fontFamily: Fonts.sans,

@@ -234,15 +234,14 @@ export default function BusinessProfileScreen({ footer }: Props) {
           Your saved business identity and GST registration details.
         </Text>
 
-        <Reveal>
           <BusinessCard
             businessName={profile.businessName}
             ownerName={profile.ownerName}
             registration={REGISTRATION_LABELS[profile.registrationStatus]}
             gstin={profile.gstin}
             state={`${stateName} (${profile.stateCode})`}
+            address={profile.address}
           />
-        </Reveal>
 
         <Reveal index={1}>
         <View

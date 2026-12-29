@@ -152,12 +152,12 @@ describe('invoice screen finalization layout', () => {
     });
     const elements = collectElements(layout);
     const modals = elements.filter((element) => element.type === Modal);
-    const deleteModal = modals.find((m) => collectElements(m.props.children).some((e) => e.props.children === 'Delete draft invoice?'));
-    const cancelButton = elements.find((element) => element.props.accessibilityLabel === 'Cancel delete draft invoice');
-    const confirmButton = elements.find((element) => element.props.accessibilityLabel === 'Confirm delete draft invoice');
+    const deleteModal = modals.find((m) => collectElements(m.props.children).some((e) => e.props.children === 'Delete invoice?'));
+    const cancelButton = elements.find((element) => element.props.accessibilityLabel === 'Cancel invoice deletion');
+    const confirmButton = elements.find((element) => element.props.accessibilityLabel === 'Confirm invoice deletion');
 
     expect(deleteModal?.props.visible).toBe(true);
-    expect(elements.some((e) => e.props.children === 'This draft invoice will be permanently deleted. This action cannot be undone.')).toBe(true);
+    expect(elements.some((e) => e.props.children === 'This invoice will be permanently deleted. This action cannot be undone.')).toBe(true);
     cancelButton?.props.onPress?.();
     expect(onCancelDelete).toHaveBeenCalledTimes(1);
     expect(onConfirmDelete).not.toHaveBeenCalled();
@@ -182,8 +182,8 @@ describe('invoice screen finalization layout', () => {
       onConfirmDelete,
     });
     const elements = collectElements(layout);
-    const cancelButton = elements.find((element) => element.props.accessibilityLabel === 'Cancel delete draft invoice');
-    const confirmButton = elements.find((element) => element.props.accessibilityLabel === 'Confirm delete draft invoice');
+    const cancelButton = elements.find((element) => element.props.accessibilityLabel === 'Cancel invoice deletion');
+    const confirmButton = elements.find((element) => element.props.accessibilityLabel === 'Confirm invoice deletion');
 
     expect(elements.some((e) => e.props.children === 'Could not delete this invoice.')).toBe(true);
     expect(cancelButton?.props.disabled).toBe(true);
@@ -202,5 +202,60 @@ describe('invoice screen finalization layout', () => {
     const block = source.slice(start, end);
     expect(block).not.toContain('Alert.alert');
     expect(block).toContain('setInvoiceDeleteConfirmation');
+  });
+
+  test('cancel invoice confirmation modal renders and cancel does not confirm', () => {
+    const onCancelCancel = jest.fn();
+    const onConfirmCancel = jest.fn();
+    const layout = InvoiceScreenLayout({
+      children: <Text>Invoice details</Text>,
+      style: {},
+      theme: Colors.light,
+      finalizationConfirmation: { visible: false, submitting: false, error: null },
+      saving: false,
+      onCancelFinalization: jest.fn(),
+      onConfirmFinalization: jest.fn(),
+      cancelConfirmation: { visible: true, submitting: false, error: null },
+      cancelInvoiceNumber: 'INV-2026-27-0001',
+      onCancelCancel,
+      onConfirmCancel,
+    });
+    const elements = collectElements(layout);
+    const cancelButton = elements.find((element) => element.props.accessibilityLabel === 'Go back without cancelling invoice');
+    const confirmButton = elements.find((element) => element.props.accessibilityLabel === 'Confirm invoice cancellation');
+
+    expect(elements.some((e) => e.props.children === 'Cancel invoice?')).toBe(true);
+    expect(elements.some((e) => typeof e.props.children === 'string' && e.props.children.includes('INV-2026-27-0001'))).toBe(true);
+    cancelButton?.props.onPress?.();
+    expect(onCancelCancel).toHaveBeenCalledTimes(1);
+    expect(onConfirmCancel).not.toHaveBeenCalled();
+    confirmButton?.props.onPress?.();
+    expect(onConfirmCancel).toHaveBeenCalledTimes(1);
+  });
+
+  test('invoice cancel uses modal state (no Alert.alert confirmation)', () => {
+    const fs = jest.requireActual<{ readFileSync: (path: string, encoding: 'utf8') => string; }>('fs');
+    const source = fs.readFileSync('src/app/(app)/documents.tsx', 'utf8');
+    expect(source).toContain('invoiceCancelConfirmation');
+    expect(source).toContain('confirmCancelInvoice');
+    expect(source).toContain('cancelCancelInvoice');
+    const start = source.indexOf('function handleCancelInvoice()');
+    const end = source.indexOf('async function confirmCancelInvoice()');
+    const block = source.slice(start, end);
+    expect(block).not.toContain('Alert.alert');
+    expect(block).toContain('openInvoiceCancelConfirmation');
+  });
+
+  test('cancelled invoices expose a Delete action while finalized invoices do not', () => {
+    const fs = jest.requireActual<{ readFileSync: (path: string, encoding: 'utf8') => string; }>('fs');
+    const source = fs.readFileSync('src/app/(app)/documents.tsx', 'utf8');
+    expect(source).toContain('Delete cancelled invoice');
+    expect(source).toContain("isCancelled ? (");
+    // delete action is gated to draft/cancelled in handler
+    const start = source.indexOf('function handleDeleteInvoice()');
+    const end = source.indexOf('function cancelDeleteInvoice()');
+    const block = source.slice(start, end);
+    expect(block).toContain("selectedInvoice.status !== 'draft'");
+    expect(block).toContain("selectedInvoice.status !== 'cancelled'");
   });
 });

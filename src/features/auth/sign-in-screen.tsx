@@ -14,7 +14,6 @@ import {
 import { Link } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
-import { AmbientBackground } from '@/components/ui/ambient-background';
 import { BrandLogo } from '@/components/brand-logo';
 import { Reveal } from '@/components/ui/motion';
 import { PasswordField } from '@/components/ui/password-field';
@@ -97,7 +96,6 @@ export default function SignInScreen() {
 
   return (
     <SafeAreaView style={[styles.safeArea, { backgroundColor: theme.background }]}>
-      <AmbientBackground />
       <KeyboardAvoidingView
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}
         style={styles.flex}>

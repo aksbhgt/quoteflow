@@ -1,7 +1,5 @@
-import { useRef, type ComponentRef } from 'react';
-import { Platform, StyleSheet, Text, View, type PointerEvent } from 'react-native';
+import { StyleSheet, Text, View } from 'react-native';
 
-import { useReducedMotion } from '@/components/ui/motion';
 import { Colors, Fonts, Spacing } from '@/constants/theme';
 
 type Props = {
@@ -10,37 +8,17 @@ type Props = {
   registration: string;
   gstin: string | null;
   state: string;
+  address?: string;
+  phone?: string | null;
+  email?: string | null;
+  website?: string | null;
 };
 
 /** Business-card summary of the saved profile. Everything is visible without hover. */
 export function BusinessCard({ businessName, ownerName, registration, gstin, state }: Props) {
-  const ref = useRef<ComponentRef<typeof View>>(null);
-  const reduced = useReducedMotion();
-
-  function tilt(event: PointerEvent) {
-    if (Platform.OS !== 'web' || reduced || event.nativeEvent.pointerType === 'touch') return;
-    const node = ref.current as unknown as HTMLElement | null;
-    if (!node) return;
-    const rect = node.getBoundingClientRect();
-    const x = (event.nativeEvent.clientX - rect.left) / rect.width;
-    const y = (event.nativeEvent.clientY - rect.top) / rect.height;
-    node.style.setProperty('--mx', `${x * 100}%`);
-    node.style.setProperty('--my', `${y * 100}%`);
-    node.style.transform = `perspective(900px) rotateY(${(x - 0.5) * 8}deg) rotateX(${(0.5 - y) * 8}deg)`;
-  }
-
-  function reset() {
-    if (Platform.OS !== 'web') return;
-    const node = ref.current as unknown as HTMLElement | null;
-    if (node) node.style.transform = '';
-  }
-
   return (
     <View
-      ref={ref}
       dataSet={{ qf: 'bizcard' }}
-      onPointerMove={tilt}
-      onPointerLeave={reset}
       style={styles.card}>
       <View dataSet={{ qf: 'sheen' }} pointerEvents="none" style={StyleSheet.absoluteFill} />
       <View pointerEvents="none" style={styles.ringLarge} />

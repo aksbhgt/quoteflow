@@ -8,7 +8,6 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
-import { AmbientBackground } from '@/components/ui/ambient-background';
 import { Reveal } from '@/components/ui/motion';
 import { Colors, Fonts, MaxContentWidth, Spacing } from '@/constants/theme';
 import BusinessProfileForm from '@/features/business-profile/business-profile-form';
@@ -84,7 +83,6 @@ export default function BootstrapScreen() {
   if (accountStatus === 'error') {
     return (
       <SafeAreaView style={[styles.safeArea, { backgroundColor: theme.background }]}>
-        <AmbientBackground />
         <Reveal style={styles.errorContainer}>
           <Text style={[styles.title, { color: theme.text }]}>
             Account setup needs attention
@@ -120,7 +118,6 @@ export default function BootstrapScreen() {
 
   return (
     <SafeAreaView style={[styles.safeArea, { backgroundColor: theme.background }]}>
-      <AmbientBackground />
       <Reveal style={styles.header}>
         <Text style={[styles.title, { color: theme.text }]}>
           Set up your business

@@ -35,10 +35,15 @@ import {
   validateQuotationForm,
 } from "./validation";
 
+export type QuotationSubmitAction = "draft" | "finalize";
+
 type Props = {
   initialValues?: QuotationFormData;
   clients: Client[];
-  onSubmit: (data: QuotationFormData) => void;
+  isEditing?: boolean;
+  saving?: boolean;
+  errorMessage?: string | null;
+  onSubmit: (data: QuotationFormData, action: QuotationSubmitAction) => void;
   onCancel: () => void;
   submitLabel?: string;
 };
@@ -62,15 +67,20 @@ function parseItemForCalc(item: QuotationItemFormData) {
 export default function QuotationForm({
   initialValues = emptyForm,
   clients,
+  isEditing = false,
+  saving = false,
+  errorMessage = null,
   onSubmit,
   onCancel,
-  submitLabel = "Save quotation",
+  submitLabel,
 }: Props) {
   const scheme = useColorScheme();
   const theme = Colors[scheme === "dark" ? "dark" : "light"];
 
   const [form, setForm] = useState<QuotationFormData>(initialValues);
   const [errors, setErrors] = useState<QuotationFormErrors>({});
+  const [pendingAction, setPendingAction] =
+    useState<QuotationSubmitAction | null>(null);
 
   // Item editing state
   const [itemModalVisible, setItemModalVisible] = useState(false);
@@ -145,11 +155,13 @@ export default function QuotationForm({
 
   // ── Submit ───────────────────────────────────────────────────────────────
 
-  function handleSubmit() {
+  function handleSubmit(action: QuotationSubmitAction) {
+    if (saving) return;
     const validationErrors = validateQuotationForm(form);
     setErrors(validationErrors);
     if (!isQuotationFormValid(validationErrors)) return;
-    onSubmit(form);
+    setPendingAction(action);
+    onSubmit(form, action);
   }
 
   // ── Render ───────────────────────────────────────────────────────────────
@@ -177,7 +189,7 @@ export default function QuotationForm({
         >
           <View style={styles.container}>
             <Text style={[styles.heading, { color: theme.text }]}>
-              {submitLabel.includes("Update")
+              {isEditing || submitLabel?.includes("Update")
                 ? "Edit quotation"
                 : "New quotation"}
             </Text>
@@ -502,13 +514,32 @@ export default function QuotationForm({
             </Section>
 
             {/* ── Actions ─────────────────────────────────────────────── */}
+            {errorMessage ? (
+              <Text
+                accessibilityRole="alert"
+                style={[styles.formError, { color: theme.accent }]}
+              >
+                {errorMessage}
+              </Text>
+            ) : null}
+            <Text style={[styles.hint, { color: theme.textSecondary }]}>
+              Save draft keeps this quotation editable. Finalize locks it and
+              marks it as sent.
+            </Text>
             <View style={styles.formActions}>
               <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Cancel quotation form"
+                disabled={saving}
                 onPress={onCancel}
                 style={[
                   styles.formBtn,
                   styles.cancelFormBtn,
-                  { borderColor: theme.outline, backgroundColor: theme.backgroundElement },
+                  {
+                    borderColor: theme.outline,
+                    backgroundColor: theme.backgroundElement,
+                    opacity: saving ? 0.6 : 1,
+                  },
                 ]}
               >
                 <Text style={[styles.cancelFormText, { color: theme.accent }]}>
@@ -516,10 +547,38 @@ export default function QuotationForm({
                 </Text>
               </Pressable>
               <Pressable
-                onPress={handleSubmit}
-                style={[styles.formBtn, { backgroundColor: theme.accent }]}
+                accessibilityRole="button"
+                accessibilityLabel="Save quotation as draft"
+                disabled={saving}
+                onPress={() => handleSubmit("draft")}
+                style={[
+                  styles.formBtn,
+                  styles.draftFormBtn,
+                  {
+                    borderColor: theme.accent,
+                    opacity: saving ? 0.6 : 1,
+                  },
+                ]}
               >
-                <Text style={styles.submitFormText}>{submitLabel}</Text>
+                <Text style={[styles.draftFormText, { color: theme.accent }]}>
+                  {saving && pendingAction === "draft" ? "Saving…" : "Save draft"}
+                </Text>
+              </Pressable>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Finalize quotation"
+                disabled={saving}
+                onPress={() => handleSubmit("finalize")}
+                style={[
+                  styles.formBtn,
+                  { backgroundColor: theme.success, opacity: saving ? 0.7 : 1 },
+                ]}
+              >
+                <Text style={styles.submitFormText}>
+                  {saving && pendingAction === "finalize"
+                    ? "Finalizing…"
+                    : "Finalize"}
+                </Text>
               </Pressable>
             </View>
           </View>
@@ -813,6 +872,21 @@ const styles = StyleSheet.create({
     fontFamily: Fonts.sans,
     fontSize: 14,
     fontWeight: "600",
+  },
+  draftFormBtn: {
+    borderWidth: 1,
+    backgroundColor: "#FFFFFF",
+  },
+  draftFormText: {
+    fontFamily: Fonts.sans,
+    fontSize: 14,
+    fontWeight: "600",
+  },
+  formError: {
+    fontFamily: Fonts.sans,
+    fontSize: 13,
+    lineHeight: 20,
+    marginTop: Spacing.three,
   },
   submitFormText: {
     color: "#FFFFFF",

@@ -1,7 +1,6 @@
 import { useState } from 'react';
 import { Pressable, StyleSheet, Text, View, useColorScheme } from 'react-native';
 
-import { AmbientBackground } from '@/components/ui/ambient-background';
 import { ScreenTransition } from '@/components/ui/motion';
 import { Colors, Fonts, Spacing } from '@/constants/theme';
 import { useAuth } from '@/features/auth/auth-context';
@@ -65,7 +64,6 @@ export default function SettingsScreen() {
 
   return (
     <View style={[styles.container, { backgroundColor: theme.background }]}>
-      <AmbientBackground />
       <ScreenTransition>
         <BusinessProfileScreen footer={footer} />
       </ScreenTransition>

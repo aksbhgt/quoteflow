@@ -457,6 +457,31 @@ def _validate_invoice_references(
             )
 
 
+_PERMITTED_DOCUMENT_TYPES = {
+    "regular": {"tax_invoice", "bill_of_supply"},
+    "composition": {"bill_of_supply"},
+    "unregistered": {"non_gst_invoice"},
+}
+
+
+def _assert_issuable(db: Any, uid: str, invoice: dict[str, Any], *, session=None) -> None:
+    """Server-side copy of the client's issue rules, using the stored profile."""
+    profile = db.business_profiles.find_one({"account_uid": uid}, session=session)
+    if not profile:
+        return
+    status = profile.get("registration_status")
+    document_type = invoice.get("document_type")
+    if document_type not in _PERMITTED_DOCUMENT_TYPES.get(status, set()):
+        raise _financial_error("This document type is not permitted for your GST registration status.")
+    if status in {"regular", "composition"} and not invoice["supplier_snapshot"].get("gstin"):
+        raise _financial_error("A supplier GSTIN is required for this registration status.")
+    treatments = {item.get("supplyTreatment") for item in invoice.get("items", [])}
+    if status != "regular" and "taxable" in treatments:
+        raise _financial_error("Taxable items are not permitted for your GST registration status.")
+    if document_type == "tax_invoice" and "non_gst" in treatments:
+        raise _financial_error("Non-GST supplies cannot appear on a Tax Invoice.")
+
+
 def _get_owned(db: Any, uid: str, invoice_id: str, *, session=None) -> dict[str, Any]:
     doc = db.invoices.find_one({"_id": _parse_object_id(invoice_id), "account_uid": uid}, session=session)
     if not doc:
@@ -505,6 +530,18 @@ def _doc_to_response(doc: dict[str, Any]) -> dict[str, Any]:
 def _assert_draft(doc: dict[str, Any]) -> None:
     if doc.get("status") != "draft":
         raise HTTPException(status_code=409, detail={"code": "IMMUTABLE_INVOICE", "message": "Only draft invoices can be edited or deleted."})
+
+
+def _assert_deletable(doc: dict[str, Any]) -> None:
+    status = doc.get("status")
+    if status not in {"draft", "cancelled"}:
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "code": "IMMUTABLE_INVOICE",
+                "message": "Only draft or cancelled invoices can be deleted.",
+            },
+        )
 
 
 @router.get("/invoices")
@@ -633,20 +670,41 @@ def delete_invoice_draft(invoice_id: str, expected_version: int = Query(..., ge=
             if latest:
                 return replay_response(latest, operation="delete", resource_id=invoice_id, fingerprint=fingerprint)
             raise HTTPException(status_code=404, detail={"code": "NOT_FOUND", "message": "Invoice not found."})
-        _assert_draft(current)
+        _assert_deletable(current)
         if current["version"] != expected_version:
             latest = _load_mutation(db, uid, request_id, session=session)
             if latest:
                 return replay_response(latest, operation="delete", resource_id=invoice_id, fingerprint=fingerprint)
             raise HTTPException(status_code=409, detail={"code": "VERSION_CONFLICT", "message": "The invoice version is stale."})
-        deleted = db.invoices.delete_one({"_id": current["_id"], "account_uid": uid, "version": expected_version, "status": "draft"}, session=session)
+        deleted = db.invoices.delete_one(
+            {"_id": current["_id"], "account_uid": uid, "version": expected_version, "status": current["status"]},
+            session=session,
+        )
         if deleted.deleted_count == 0:
             latest = db.invoices.find_one({"_id": current["_id"], "account_uid": uid}, session=session)
             if latest:
-                _assert_draft(latest)
+                _assert_deletable(latest)
                 raise HTTPException(status_code=409, detail={"code": "VERSION_CONFLICT", "message": "The invoice version is stale."})
         response = {"deleted": True, "id": invoice_id}
         now = _utc_now()
+        if current.get("invoice_number"):
+            # Keep a trace of an issued (cancelled) invoice that the user removes.
+            db.invoice_audit_logs.insert_one(
+                {
+                    "account_uid": uid,
+                    "invoice_id": invoice_id,
+                    "action": "deleted",
+                    "invoice_number": current["invoice_number"],
+                    "financial_year": current.get("financial_year"),
+                    "previous_status": current["status"],
+                    "previous_version": expected_version,
+                    "record": {k: v for k, v in current.items() if k != "_id"},
+                    "request_id": request_id,
+                    "actor_uid": uid,
+                    "created_at": now,
+                },
+                session=session,
+            )
         db.invoice_mutations.insert_one({"account_uid": uid, "request_id": request_id, "operation": "delete", "resource_id": invoice_id, "expected_version": expected_version, "fingerprint": fingerprint, "response": response, "created_at": now, "updated_at": now}, session=session)
         return response
 
@@ -703,6 +761,7 @@ def finalize_invoice(
             )
         if not current.get("items"):
             raise _financial_error("Cannot finalize an invoice with no line items.")
+        _assert_issuable(db, uid, current, session=session)
 
         now = _utc_now()
         fy, invoice_number = _next_invoice_number(db, uid, now=now, session=session)

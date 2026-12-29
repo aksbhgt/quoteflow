@@ -1,7 +1,6 @@
-import { AmbientBackground } from '@/components/ui/ambient-background';
 
 import { Reveal, ScreenTransition } from '@/components/ui/motion';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
     ActivityIndicator,
     Alert,
@@ -23,6 +22,15 @@ import {
     getClients,
     updateClient,
 } from '@/features/clients/client-storage';
+import { ClientDeleteConfirmationModal } from '@/features/clients/client-delete-confirmation-modal';
+import {
+    cancelClientDeleteConfirmation,
+    executeClientDeletion,
+    INITIAL_CLIENT_DELETE_CONFIRMATION_STATE,
+    openClientDeleteConfirmation,
+    removeClientFromList,
+    type ClientDeleteConfirmationState,
+} from '@/features/clients/delete-confirmation';
 import type { Client, ClientFormData } from '@/features/clients/types';
 
 type ScreenMode = 'list' | 'add' | 'details' | 'edit';
@@ -30,7 +38,6 @@ type ScreenMode = 'list' | 'add' | 'details' | 'edit';
 export default function ClientsRoute() {
   return (
     <View style={{ flex: 1, backgroundColor: Colors.light.background }}>
-      <AmbientBackground />
       <ScreenTransition>
         <ClientsScreen />
       </ScreenTransition>
@@ -49,6 +56,12 @@ function ClientsScreen() {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
+  const [notice, setNotice] = useState<string | null>(null);
+  const [deleteConfirmation, setDeleteConfirmation] =
+    useState<ClientDeleteConfirmationState>(
+      INITIAL_CLIENT_DELETE_CONFIRMATION_STATE
+    );
+  const deleteInFlight = useRef(false);
 
   const loadClients = useCallback(async () => {
     try {
@@ -112,33 +125,51 @@ function ClientsScreen() {
   }
 
   function handleDelete() {
-    if (!selectedClient) return;
+    if (!selectedClient || deleteInFlight.current) return;
+    setNotice(null);
+    setDeleteConfirmation(openClientDeleteConfirmation());
+  }
 
-    Alert.alert(
-      'Delete client?',
-      `Are you sure you want to delete ${selectedClient.name}?`,
-      [
-        { text: 'Cancel', style: 'cancel' },
-        {
-          text: 'Delete',
-          style: 'destructive',
-          onPress: async () => {
-            try {
-              await deleteClient(selectedClient.id, selectedClient.version);
-              await loadClients();
-              setSelectedClient(null);
-              setMode('list');
-            } catch (error) {
-              Alert.alert('Error', getClientApiErrorMessage(error, 'Could not delete this client.'));
-            }
-          },
-        },
-      ]
-    );
+  function cancelDeleteClient() {
+    if (deleteInFlight.current) return;
+    setDeleteConfirmation((prev) => cancelClientDeleteConfirmation(prev));
+  }
+
+  async function confirmDeleteClient() {
+    if (!selectedClient || deleteInFlight.current) return;
+    const target = selectedClient;
+    deleteInFlight.current = true;
+    try {
+      const result = await executeClientDeletion(
+        deleteConfirmation,
+        target.id,
+        () => deleteClient(target.id, target.version),
+        (error) =>
+          getClientApiErrorMessage(
+            error,
+            'Could not delete this client. Please try again.'
+          ),
+        (started) => setDeleteConfirmation(started)
+      );
+      setDeleteConfirmation(result.state);
+      if (result.deletedClientId) {
+        setClients((prev) =>
+          removeClientFromList(prev, result.deletedClientId as string)
+        );
+        setSelectedClient(null);
+        setMode('list');
+        setNotice(
+          `${target.name} was deleted. Existing quotations and invoices were kept.`
+        );
+      }
+    } finally {
+      deleteInFlight.current = false;
+    }
   }
 
   function openDetails(client: Client) {
     setSelectedClient(client);
+    setNotice(null);
     setMode('details');
   }
 
@@ -239,6 +270,7 @@ function ClientsScreen() {
 
             <Pressable
               onPress={handleDelete}
+              disabled={deleteConfirmation.visible}
               style={[styles.actionButton, { borderColor: theme.accent, borderWidth: 1 }]}>
               <Text style={{ color: theme.accent, fontWeight: '600' }}>
                 Delete client
@@ -246,6 +278,13 @@ function ClientsScreen() {
             </Pressable>
           </View>
         </ScrollView>
+        <ClientDeleteConfirmationModal
+          clientName={selectedClient.name}
+          theme={theme}
+          confirmation={deleteConfirmation}
+          onCancel={cancelDeleteClient}
+          onConfirm={() => void confirmDeleteClient()}
+        />
       </View>
     );
   }
@@ -260,6 +299,23 @@ function ClientsScreen() {
         <Text style={[styles.description, { color: theme.textSecondary }]}>
           Keep your customer information organised.
         </Text>
+
+        {notice ? (
+          <View
+            style={[
+              styles.notice,
+              {
+                backgroundColor: theme.successSoft,
+                borderColor: theme.success,
+              },
+            ]}>
+            <Text
+              accessibilityRole="text"
+              style={[styles.noticeText, { color: theme.success }]}>
+              {notice}
+            </Text>
+          </View>
+        ) : null}
 
         <Pressable
           onPress={() => setMode('add')}
@@ -393,6 +449,19 @@ const styles = StyleSheet.create({
     fontSize: 15,
     lineHeight: 22,
     marginBottom: Spacing.four,
+  },
+  notice: {
+    borderWidth: 1,
+    borderRadius: 12,
+    paddingHorizontal: Spacing.three,
+    paddingVertical: Spacing.two,
+    marginBottom: Spacing.three,
+  },
+  noticeText: {
+    fontFamily: Fonts.sans,
+    fontSize: 13,
+    lineHeight: 20,
+    fontWeight: '600',
   },
   addButton: {
     minHeight: 48,

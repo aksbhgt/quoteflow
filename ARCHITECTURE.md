@@ -39,7 +39,7 @@ QuoteFlow currently uses an Expo mobile client with a FastAPI backend.
 - Account bootstrap / business profile
 - Clients CRUD
 - Quotations CRUD + status transitions
-- Invoices (draft-only backend behavior; no finalization/number allocation in current hardened backend path)
+- Invoices: draft CRUD, finalise (server number allocation), cancel, audit log (compliance review pending)
 
 ## Security principles (current)
 - Never trust client-supplied ownership identifiers for authorization.

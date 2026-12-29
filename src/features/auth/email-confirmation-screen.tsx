@@ -3,7 +3,6 @@ import { Pressable, StyleSheet, Text, View, useColorScheme } from 'react-native'
 import { Link, useLocalSearchParams } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
-import { AmbientBackground } from '@/components/ui/ambient-background';
 import { Reveal } from '@/components/ui/motion';
 import { Colors, Fonts, Spacing, Surfaces } from '@/constants/theme';
 
@@ -88,7 +87,6 @@ export default function EmailConfirmationScreen() {
 
   return (
     <SafeAreaView style={[styles.safeArea, { backgroundColor: theme.background }]}>
-      <AmbientBackground />
       <View style={styles.container}>
         <Reveal style={styles.card}>
         <Text

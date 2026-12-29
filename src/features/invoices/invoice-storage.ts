@@ -1,6 +1,7 @@
 import * as Crypto from 'expo-crypto';
 
 import { authenticatedApiRequest, ApiRequestError } from '../auth/api-client';
+import { retrySafeCreate } from '../auth/retry-safe-create';
 import type { ClientSnapshot, Quotation } from '../quotations/types';
 import { calcInvoiceItem, calcInvoiceTotals, determineIsInterState } from './gst-calculations';
 import type {
@@ -9,7 +10,7 @@ import type {
   InvoiceFormData,
   SupplierSnapshot,
 } from './types';
-import { isInvoiceFormValid, validateInvoiceForm } from './validation';
+import { isInvoiceFormValid, permittedDocumentTypes, validateInvoiceForm } from './validation';
 
 export class InvoiceValidationError extends Error {
   constructor(public readonly fieldErrors: ReturnType<typeof validateInvoiceForm>) {
@@ -164,9 +165,10 @@ export async function createInvoice(
   sourceQuotationId: string | null = null
 ): Promise<Invoice> {
   const payload = buildPayload(data, supplierSnapshot, clientSnapshot, sourceQuotationId, registrationStatus);
-  const res = await authenticatedApiRequest<ApiInvoice>({
-    path: '/api/invoices', method: 'POST', idempotencyKey: Crypto.randomUUID(), body: { invoice: payload },
-  });
+  // computed_items carry time-based ids, so they are left out of the retry signature.
+  const res = await retrySafeCreate<ApiInvoice>(
+    '/api/invoices', { ...payload, computed_items: undefined }, { invoice: payload }
+  );
   return mapInvoice(res);
 }
 
@@ -175,7 +177,8 @@ export async function updateInvoice(
   data: InvoiceFormData,
   supplierSnapshot: SupplierSnapshot,
   clientSnapshot: ClientSnapshot | null,
-  registrationStatus: GSTRegistrationStatus
+  registrationStatus: GSTRegistrationStatus,
+  expectedVersion?: number
 ): Promise<Invoice> {
   const current = await getInvoiceById(id);
   if (current.status !== 'draft') throw new InvoiceImmutableError(id, current.status);
@@ -183,24 +186,30 @@ export async function updateInvoice(
   try {
     const res = await authenticatedApiRequest<ApiInvoice>({
       path: `/api/invoices/${encodeURIComponent(id)}`, method: 'PUT', idempotencyKey: Crypto.randomUUID(),
-      body: { expected_version: current.version, invoice: payload },
+      body: { expected_version: expectedVersion ?? current.version, invoice: payload },
     });
     return mapInvoice(res);
   } catch (error) { throw mapError(error, id); }
 }
 
-export async function deleteInvoice(id: string): Promise<void> {
+export async function deleteInvoice(id: string, expectedVersion?: number): Promise<void> {
   const current = await getInvoiceById(id);
-  if (current.status !== 'draft') throw new InvoiceImmutableError(id, current.status);
+  if (current.status !== 'draft' && current.status !== 'cancelled') {
+    throw new InvoiceImmutableError(id, current.status);
+  }
   try {
     await authenticatedApiRequest<{ deleted: boolean; id: string }>({
-      path: `/api/invoices/${encodeURIComponent(id)}?expected_version=${current.version}`,
+      path: `/api/invoices/${encodeURIComponent(id)}?expected_version=${expectedVersion ?? current.version}`,
       method: 'DELETE', idempotencyKey: Crypto.randomUUID(),
     });
   } catch (error) { throw mapError(error, id); }
 }
 
-export async function finalizeInvoice(id: string, registrationStatus?: GSTRegistrationStatus): Promise<Invoice> {
+export async function finalizeInvoice(
+  id: string,
+  registrationStatus?: GSTRegistrationStatus,
+  expectedVersion?: number
+): Promise<Invoice> {
   const current = await getInvoiceById(id);
   if (current.status !== 'draft') throw new InvoiceImmutableError(id, current.status);
   try {
@@ -209,7 +218,7 @@ export async function finalizeInvoice(id: string, registrationStatus?: GSTRegist
       method: 'POST',
       idempotencyKey: Crypto.randomUUID(),
       body: {
-        expected_version: current.version,
+        expected_version: expectedVersion ?? current.version,
         ...(registrationStatus ? { registration_status: registrationStatus } : {}),
       },
     });
@@ -217,7 +226,7 @@ export async function finalizeInvoice(id: string, registrationStatus?: GSTRegist
   } catch (error) { throw mapError(error, id); }
 }
 
-export async function cancelInvoice(id: string): Promise<Invoice> {
+export async function cancelInvoice(id: string, expectedVersion?: number): Promise<Invoice> {
   const current = await getInvoiceById(id);
   if (current.status === 'cancelled') throw new InvoiceCancelledError(id);
   if (current.status !== 'finalized') throw new InvoiceImmutableError(id, current.status);
@@ -226,10 +235,16 @@ export async function cancelInvoice(id: string): Promise<Invoice> {
       path: `/api/invoices/${encodeURIComponent(id)}/cancel`,
       method: 'POST',
       idempotencyKey: Crypto.randomUUID(),
-      body: { expected_version: current.version },
+      body: { expected_version: expectedVersion ?? current.version },
     });
     return mapInvoice(res);
   } catch (error) { throw mapError(error, id); }
+}
+
+/** Folds the quotation-level discount into a line discount (invoices have no document discount). */
+function combinedDiscount(linePercent: number, documentPercent: number): number {
+  const combined = 100 - ((100 - linePercent) * (100 - documentPercent)) / 100;
+  return Math.round(combined * 1e6) / 1e6;
 }
 
 export async function convertQuotationToInvoice(
@@ -241,19 +256,25 @@ export async function convertQuotationToInvoice(
   documentTypeOverride?: Invoice['documentType']
 ): Promise<Invoice> {
   const notes = quotation.notes?.trim();
+  // Only regular registrants can charge GST; validation rejects taxable lines otherwise.
+  const supplyTreatment =
+    registrationStatus === 'regular' ? 'taxable' : registrationStatus === 'composition' ? 'exempt' : 'non_gst';
   const formData: InvoiceFormData = {
-    documentType: documentTypeOverride ?? (registrationStatus === 'unregistered' ? 'bill_of_supply' : 'tax_invoice'),
+    documentType: documentTypeOverride ?? permittedDocumentTypes(registrationStatus)[0],
     clientId: quotation.clientId ?? '',
     placeOfSupply,
-    items: quotation.items.map((item) => ({
-      description: item.description,
-      hsnSac: '',
-      quantity: String(item.quantity),
-      unitRate: String(item.unitRate),
-      discountPercent: item.discountPercent === 0 ? '' : String(item.discountPercent),
-      supplyTreatment: 'taxable',
-      gstRatePercent: '18',
-    })),
+    items: quotation.items.map((item) => {
+      const discount = combinedDiscount(item.discountPercent, quotation.discountPercent);
+      return {
+        description: item.description,
+        hsnSac: '',
+        quantity: String(item.quantity),
+        unitRate: String(item.unitRate),
+        discountPercent: discount === 0 ? '' : String(discount),
+        supplyTreatment,
+        gstRatePercent: supplyTreatment === 'taxable' ? '18' : '0',
+      };
+    }),
     notes: notes ? `${notes}\n\nConverted from ${quotation.quotationNumber}.` : `Converted from ${quotation.quotationNumber}.`,
     terms: '',
   };

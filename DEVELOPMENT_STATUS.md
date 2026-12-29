@@ -1,5 +1,7 @@
 # QuoteFlow — Development Status
 
+> **Correction (2026-12-29 audit):** statements below that backend invoices are "draft-only" or that finalisation is "disabled" are out of date. `backend/app/routers/invoices.py` exposes finalise (with server-side number allocation) and cancel endpoints. The owner must confirm this is intended and have the GST behaviour reviewed by a CA before release. See `CLAUDE_VERIFICATION_REPORT.md`.
+
 ## Current active architecture (authoritative)
 - **Mobile app:** Expo + React Native + TypeScript + Expo Router
 - **Authentication:** Firebase Authentication (mobile) + Firebase Admin token verification (backend)

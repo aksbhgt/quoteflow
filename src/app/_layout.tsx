@@ -1,6 +1,6 @@
 import { DefaultTheme, Stack, ThemeProvider } from "expo-router";
 import * as SplashScreen from "expo-splash-screen";
-import { View } from "react-native";
+import { StyleSheet, View } from "react-native";
 
 import { AnimatedSplashOverlay } from "@/components/animated-icon";
 import { Colors } from "@/constants/theme";
@@ -13,28 +13,31 @@ function RootNavigator() {
   const { isLoading, user, accountStatus } = useAuth();
   const routeState = getAuthRouteState(isLoading, user, accountStatus);
 
+  // Keep the navigator mounted during auth resolution so browser refresh
+  // preserves the current URL. Guards only narrow once the destination is
+  // known; while loading, routes remain available and a cover prevents flashes.
+  const showAuth = routeState === "loading" || routeState === "auth";
+  const showBootstrap = routeState === "loading" || routeState === "bootstrap";
+  const showApp = routeState === "loading" || routeState === "app";
+
   return (
     <>
       <AnimatedSplashOverlay />
+      <Stack screenOptions={{ headerShown: false }}>
+        <Stack.Protected guard={showAuth}>
+          <Stack.Screen name="auth" />
+        </Stack.Protected>
+        <Stack.Protected guard={showBootstrap}>
+          <Stack.Screen name="bootstrap-profile" />
+        </Stack.Protected>
+        <Stack.Protected guard={showApp}>
+          <Stack.Screen name="(app)" />
+        </Stack.Protected>
+        <Stack.Screen name="privacy" />
+      </Stack>
       {routeState === "loading" ? (
-        <View style={{ flex: 1 }} />
-      ) : (
-        <Stack
-          key={user?.uid ?? "signed-out"}
-          screenOptions={{ headerShown: false }}
-        >
-          <Stack.Protected guard={routeState === "auth"}>
-            <Stack.Screen name="auth" />
-          </Stack.Protected>
-          <Stack.Protected guard={routeState === "bootstrap"}>
-            <Stack.Screen name="bootstrap-profile" />
-          </Stack.Protected>
-          <Stack.Protected guard={routeState === "app"}>
-            <Stack.Screen name="(app)" />
-          </Stack.Protected>
-          <Stack.Screen name="privacy" />
-        </Stack>
-      )}
+        <View style={styles.loadingCover} pointerEvents="none" />
+      ) : null}
     </>
   );
 }
@@ -60,3 +63,11 @@ export default function RootLayout() {
     </ThemeProvider>
   );
 }
+
+const styles = StyleSheet.create({
+  loadingCover: {
+    ...StyleSheet.absoluteFill,
+    backgroundColor: "#F1F1F1",
+    zIndex: 999,
+  },
+});

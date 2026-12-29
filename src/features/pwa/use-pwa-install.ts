@@ -95,9 +95,6 @@ export function usePwaInstall() {
 
   const canPrompt = !!deferredPrompt && !installed && !dismissed;
   const showIosInstructions = iosSafari && !installed;
-  // Android Chrome may not always fire beforeinstallprompt (e.g. criteria not met yet).
-  // Show a helpful manual fallback instead of a nonfunctional button.
-  const showAndroidFallback = androidMobile && !installed && !canPrompt && !iosSafari;
 
   const promptInstall = useCallback(async (): Promise<InstallOutcome> => {
     if (!deferredPrompt) return 'unavailable';
@@ -124,7 +121,7 @@ export function usePwaInstall() {
     installed,
     canPrompt,
     showIosInstructions,
-    showAndroidFallback,
+    isAndroid: androidMobile,
     installing,
     promptInstall,
   };

@@ -1,6 +1,7 @@
 import * as Crypto from 'expo-crypto';
 
 import { authenticatedApiRequest, ApiRequestError } from '../auth/api-client';
+import { retrySafeCreate } from '../auth/retry-safe-create';
 import type {
   ClientSnapshot,
   Quotation,
@@ -27,6 +28,25 @@ export class QuotationImmutableError extends Error {
   constructor(id: string, status: QuotationStatus) {
     super(`Quotation ${id} has status '${status}' and cannot be edited or deleted.`);
     this.name = 'QuotationImmutableError';
+  }
+}
+
+/** The draft was saved but the follow-up finalize call failed. */
+export class QuotationFinalizeError extends Error {
+  constructor(
+    public readonly saved: Quotation & { version: number },
+    cause: unknown
+  ) {
+    super(cause instanceof Error ? cause.message : 'Please try again.');
+    this.name = 'QuotationFinalizeError';
+  }
+}
+
+async function finalizeSaved(saved: Quotation & { version: number }) {
+  try {
+    return await finalizeQuotation(saved.id, saved.version);
+  } catch (error) {
+    throw new QuotationFinalizeError(saved, error);
   }
 }
 
@@ -152,23 +172,25 @@ export async function getQuotationById(id: string): Promise<Quotation & { versio
 
 export async function createQuotation(
   data: QuotationFormData,
-  clientSnapshot: ClientSnapshot | null
+  clientSnapshot: ClientSnapshot | null,
+  options: { finalize?: boolean } = {}
 ): Promise<Quotation & { version: number }> {
+  // "Finalize" issues the quotation using the existing supported status model.
   const payload = buildPayload(data, clientSnapshot);
-  const res = await authenticatedApiRequest<ApiQuotation>({
-    path: '/api/quotations',
-    method: 'POST',
-    idempotencyKey: Crypto.randomUUID(),
-    body: { quotation: payload },
-  });
-  return mapQuotation(res);
+  const res = await retrySafeCreate<ApiQuotation>('/api/quotations', payload, { quotation: payload });
+  const created = mapQuotation(res);
+  if (options.finalize) {
+    return finalizeSaved(created);
+  }
+  return created;
 }
 
 export async function updateQuotation(
   id: string,
   data: QuotationFormData,
   clientSnapshot: ClientSnapshot | null,
-  expectedVersion?: number
+  expectedVersion?: number,
+  options: { finalize?: boolean } = {}
 ): Promise<Quotation & { version: number }> {
   const payload = buildPayload(data, clientSnapshot);
   let version = expectedVersion;
@@ -176,17 +198,23 @@ export async function updateQuotation(
     const current = await getQuotationById(id);
     version = (current as Quotation & { version: number }).version;
   }
+  let updated: Quotation & { version: number };
   try {
     const res = await authenticatedApiRequest<ApiQuotation>({
       path: `/api/quotations/${encodeURIComponent(id)}`,
       method: 'PUT',
       idempotencyKey: Crypto.randomUUID(),
-      body: { expected_version: version, quotation: payload },
+      body: {
+        expected_version: version,
+        quotation: payload,
+      },
     });
-    return mapQuotation(res);
+    updated = mapQuotation(res);
   } catch (error) {
     throw toApiError(error, id);
   }
+  // Outside the try: a finalize failure must still report that the edit was saved.
+  return options.finalize ? finalizeSaved(updated) : updated;
 }
 
 export async function deleteQuotation(id: string, expectedVersion?: number): Promise<void> {
@@ -210,22 +238,31 @@ export async function updateQuotationStatus(
   id: string,
   status: QuotationStatus,
   expectedVersion?: number
-): Promise<void> {
+): Promise<Quotation & { version: number }> {
   let version = expectedVersion;
   if (version === undefined) {
     const current = await getQuotationById(id);
     version = (current as Quotation & { version: number }).version;
   }
   try {
-    await authenticatedApiRequest<ApiQuotation>({
+    const res = await authenticatedApiRequest<ApiQuotation>({
       path: `/api/quotations/${encodeURIComponent(id)}/status`,
       method: 'PATCH',
       idempotencyKey: Crypto.randomUUID(),
       body: { expected_version: version, status },
     });
+    return mapQuotation(res);
   } catch (error) {
     throw toApiError(error, id);
   }
+}
+
+export async function finalizeQuotation(
+  id: string,
+  expectedVersion?: number
+): Promise<Quotation & { version: number }> {
+  // Existing backend status model has no "finalized"; issuing a quotation uses "sent".
+  return updateQuotationStatus(id, 'sent', expectedVersion);
 }
 
 export async function getSequenceNumber(): Promise<number> {

@@ -53,7 +53,8 @@ export async function createInvoiceWithBusinessProfile(
 export async function updateInvoiceWithBusinessProfile(
   id: string,
   data: InvoiceFormData,
-  clientSnapshot: ClientSnapshot | null
+  clientSnapshot: ClientSnapshot | null,
+  expectedVersion?: number
 ): Promise<Invoice> {
   const profile = await requireBusinessProfile();
   return updateInvoice(
@@ -61,7 +62,8 @@ export async function updateInvoiceWithBusinessProfile(
     data,
     supplierSnapshotFromBusinessProfile(profile),
     clientSnapshot,
-    profile.registrationStatus
+    profile.registrationStatus,
+    expectedVersion
   );
 }
 
@@ -83,8 +85,9 @@ export async function convertQuotationWithBusinessProfile(
 }
 
 export async function finalizeInvoiceWithBusinessProfile(
-  id: string
+  id: string,
+  expectedVersion?: number
 ): Promise<Invoice> {
   const profile = await requireBusinessProfile();
-  return finalizeInvoice(id, profile.registrationStatus);
+  return finalizeInvoice(id, profile.registrationStatus, expectedVersion);
 }

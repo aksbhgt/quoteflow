@@ -222,12 +222,201 @@ def test_client_version_conflict_and_idempotent_create(client, fake_db):
     assert r.status_code == 409
 
 
-def test_client_delete_blocked_when_referenced(client, fake_db):
+def test_client_delete_preserves_historical_documents_and_unlinks_reference(client, fake_db):
     app.dependency_overrides[get_verified_user] = as_user("u1")
     r = client.post("/api/clients", headers={"Idempotency-Key":"c1"}, json={"client": CLIENT_PAYLOAD})
     cid = r.json()["id"]
-    # fake quotation reference
-    fake_db.quotations.docs.append({"_id":"q1","account_uid":"u1","client_id":cid})
+
+    quote_snapshot = {
+        "name": "Acme Co",
+        "business_name": "Acme",
+        "phone": "9876543210",
+        "email": "a@b.com",
+        "billing_address": "Mumbai",
+        "gstin": "27AABCU9603R1ZM",
+    }
+    invoice_snapshot = {
+        "name": "Acme Co",
+        "businessName": "Acme",
+        "phone": "9876543210",
+        "email": "a@b.com",
+        "billingAddress": "Mumbai",
+        "gstin": "27AABCU9603R1ZM",
+    }
+    fake_db.quotations.docs.append({
+        "_id": "q1",
+        "account_uid": "u1",
+        "client_id": cid,
+        "client_snapshot": deepcopy(quote_snapshot),
+        "grand_total": 118,
+    })
+    fake_db.quotations.docs.append({
+        "_id": "q2",
+        "account_uid": "u1",
+        "client_id": cid,
+        "client_snapshot": deepcopy(quote_snapshot),
+        "grand_total": 236,
+    })
+    fake_db.invoices.docs.append({
+        "_id": "inv1",
+        "account_uid": "u1",
+        "client_id": cid,
+        "client_snapshot": deepcopy(invoice_snapshot),
+        "status": "finalized",
+        "tax_summary": {"grandTotal": 118},
+    })
+    # A different account's document must never be touched.
+    fake_db.quotations.docs.append({
+        "_id": "q-other",
+        "account_uid": "u2",
+        "client_id": cid,
+        "client_snapshot": {"name": "Other"},
+    })
+
     r = client.delete(f"/api/clients/{cid}?expected_version=1", headers={"Idempotency-Key":"d1"})
+    assert r.status_code == 200
+    assert r.json() == {"deleted": True, "id": cid}
+    assert fake_db.clients.find_one({"_id": ObjectId(cid)}) is None
+
+    preserved_quotes = [d for d in fake_db.quotations.docs if d["_id"] in {"q1", "q2"}]
+    assert len(preserved_quotes) == 2
+    for quote in preserved_quotes:
+        assert quote["client_snapshot"] == quote_snapshot
+        assert quote["client_id"] is None
+        assert quote["grand_total"] in {118, 236}
+
+    preserved_invoice = next(d for d in fake_db.invoices.docs if d["_id"] == "inv1")
+    assert preserved_invoice["client_snapshot"] == invoice_snapshot
+    assert preserved_invoice["client_id"] is None
+    assert preserved_invoice["status"] == "finalized"
+    assert preserved_invoice["tax_summary"] == {"grandTotal": 118}
+
+    other_doc = next(d for d in fake_db.quotations.docs if d["_id"] == "q-other")
+    assert other_doc["client_id"] == cid
+
+
+def test_client_delete_requires_authentication(client, fake_db):
+    r = client.delete("/api/clients/507f1f77bcf86cd799439011?expected_version=1", headers={"Idempotency-Key":"d1"})
+    assert r.status_code == 401
+    assert r.json()["detail"]["code"] == "UNAUTHENTICATED"
+    assert fake_db.client_mutations.docs == []
+
+
+def test_client_delete_rejects_other_users_client(client, fake_db):
+    app.dependency_overrides[get_verified_user] = as_user("u1")
+    created = client.post("/api/clients", headers={"Idempotency-Key":"c1"}, json={"client": CLIENT_PAYLOAD}).json()
+
+    app.dependency_overrides[get_verified_user] = as_user("u2")
+    r = client.delete(f"/api/clients/{created['id']}?expected_version=1", headers={"Idempotency-Key":"d1"})
+    assert r.status_code == 404
+    assert r.json()["detail"]["code"] == "NOT_FOUND"
+    assert fake_db.clients.find_one({"account_uid": "u1", "name": "Acme Co"}) is not None
+
+
+def test_client_delete_not_found(client, fake_db):
+    app.dependency_overrides[get_verified_user] = as_user("u1")
+    r = client.delete("/api/clients/507f1f77bcf86cd799439011?expected_version=1", headers={"Idempotency-Key":"d1"})
+    assert r.status_code == 404
+    assert r.json()["detail"]["code"] == "NOT_FOUND"
+
+    r = client.delete("/api/clients/not-an-object-id?expected_version=1", headers={"Idempotency-Key":"d2"})
+    assert r.status_code == 404
+    assert r.json()["detail"]["code"] == "NOT_FOUND"
+
+
+def test_client_delete_stale_version_keeps_client(client, fake_db):
+    app.dependency_overrides[get_verified_user] = as_user("u1")
+    created = client.post("/api/clients", headers={"Idempotency-Key":"c1"}, json={"client": CLIENT_PAYLOAD}).json()
+    r = client.delete(f"/api/clients/{created['id']}?expected_version=2", headers={"Idempotency-Key":"d1"})
     assert r.status_code == 409
-    assert r.json()["detail"]["code"] == "CLIENT_REFERENCED"
+    assert r.json()["detail"]["code"] == "VERSION_CONFLICT"
+    assert fake_db.clients.find_one({"account_uid": "u1", "name": "Acme Co"}) is not None
+
+
+def test_client_delete_backend_failure_does_not_delete(client, fake_db):
+    app.dependency_overrides[get_verified_user] = as_user("u1")
+    created = client.post("/api/clients", headers={"Idempotency-Key":"c1"}, json={"client": CLIENT_PAYLOAD}).json()
+    # Simulate a backend/database failure that prevents opening the transaction.
+    fake_db.client = object()
+    r = client.delete(f"/api/clients/{created['id']}?expected_version=1", headers={"Idempotency-Key":"d1"})
+    assert r.status_code == 503
+    assert r.json()["detail"]["code"] == "TRANSACTIONS_UNSUPPORTED"
+    assert fake_db.clients.find_one({"account_uid": "u1", "name": "Acme Co"}) is not None
+    assert not any(m.get("operation") == "delete" for m in fake_db.client_mutations.docs)
+
+
+def test_client_delete_idempotent_replay_and_second_key_not_silent_success(client, fake_db):
+    app.dependency_overrides[get_verified_user] = as_user("u1")
+    created = client.post("/api/clients", headers={"Idempotency-Key":"c1"}, json={"client": CLIENT_PAYLOAD}).json()
+    headers = {"Idempotency-Key":"d1"}
+    r1 = client.delete(f"/api/clients/{created['id']}?expected_version=1", headers=headers)
+    r2 = client.delete(f"/api/clients/{created['id']}?expected_version=1", headers=headers)
+    assert r1.status_code == 200
+    assert r2.status_code == 200
+    assert r1.json() == r2.json() == {"deleted": True, "id": created["id"]}
+    assert fake_db.clients.find_one({"account_uid": "u1", "name": "Acme Co"}) is None
+    assert len([m for m in fake_db.client_mutations.docs if m.get("operation") == "delete"]) == 1
+
+    r3 = client.delete(f"/api/clients/{created['id']}?expected_version=1", headers={"Idempotency-Key":"d2"})
+    assert r3.status_code == 404
+    assert r3.json()["detail"]["code"] == "NOT_FOUND"
+
+
+
+def test_deleted_client_excluded_from_list_and_historical_quotation_preserved(client, fake_db):
+    app.dependency_overrides[get_verified_user] = as_user("u1")
+    active = client.post(
+        "/api/clients",
+        headers={"Idempotency-Key": "c-active"},
+        json={"client": {**CLIENT_PAYLOAD, "name": "Active Client"}},
+    ).json()
+    doomed = client.post(
+        "/api/clients",
+        headers={"Idempotency-Key": "c-doomed"},
+        json={"client": {**CLIENT_PAYLOAD, "name": "Doomed Client"}},
+    ).json()
+
+    snapshot = {
+        "name": "Doomed Client",
+        "business_name": "Acme",
+        "phone": "9876543210",
+        "email": "a@b.com",
+        "billing_address": "Mumbai",
+        "gstin": "27AABCU9603R1ZM",
+    }
+    quote = client.post(
+        "/api/quotations",
+        headers={"Idempotency-Key": "q-doomed"},
+        json={
+            "quotation": {
+                "client_id": doomed["id"],
+                "client_snapshot": snapshot,
+                "items": [{"description": "Service", "quantity": 1, "unit_rate": 100, "discount_percent": 0}],
+                "notes": None,
+                "discount_percent": 0,
+            }
+        },
+    )
+    assert quote.status_code == 200
+    quote_id = quote.json()["id"]
+
+    deleted = client.delete(
+        f"/api/clients/{doomed['id']}?expected_version=1",
+        headers={"Idempotency-Key": "d-doomed"},
+    )
+    assert deleted.status_code == 200
+
+    listed = client.get("/api/clients")
+    assert listed.status_code == 200
+    assert [item["id"] for item in listed.json()["items"]] == [active["id"]]
+
+    # Refreshing/reopening reads from the server again and still excludes the deleted client.
+    refreshed = client.get("/api/clients")
+    assert refreshed.status_code == 200
+    assert [item["id"] for item in refreshed.json()["items"]] == [active["id"]]
+    assert all(item["id"] != doomed["id"] for item in refreshed.json()["items"])
+
+    preserved = client.get(f"/api/quotations/{quote_id}")
+    assert preserved.status_code == 200
+    assert preserved.json()["client_id"] is None
+    assert preserved.json()["client_snapshot"] == snapshot

@@ -1,5 +1,4 @@
-import { AmbientBackground } from '@/components/ui/ambient-background';
-import { ScreenTransition } from '@/components/ui/motion';
+import { ScreenTransition, useReducedMotion } from '@/components/ui/motion';
 import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 /**
  * DocumentsScreen
@@ -22,7 +21,9 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
+  LayoutChangeEvent,
   Modal,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -31,22 +32,22 @@ import {
   useColorScheme,
   View,
 } from 'react-native';
-
+import Animated, { useAnimatedStyle, useSharedValue, withSpring, withTiming } from 'react-native-reanimated';
 import {
-  buildInvoicePdfHtml,
   buildInvoiceShareSummary,
-  buildQuotationPdfHtml,
   buildQuotationShareSummary,
+  createPdfObjectUrl,
   type DocumentShareResult,
   getInvoicePdfFilename,
   getQuotationPdfFilename,
-  previewPdfHtml,
+  previewPdfBytes,
+  revokePdfObjectUrl,
   saveDocumentPdf,
   shareDocumentPdf,
 } from '@/features/documents/pdf-export';
 import { buildInvoicePdfBytes, buildQuotationPdfBytes } from '@/features/documents/pdf-builder';
+import { PdfPreviewModal } from '@/features/documents/pdf-preview-modal';
 import { ShareFallbackModal } from '@/features/documents/share-fallback-modal';
-import { InvoicePreviewModal } from '@/features/invoices/invoice-preview-modal';
 
 import { Colors, Fonts, MaxContentWidth, Spacing, Surfaces } from '@/constants/theme';
 import { cacheBusinessProfile, getBusinessProfile } from '@/features/business-profile/business-profile-storage';
@@ -78,18 +79,48 @@ import { InvoiceScreenLayout } from '@/features/invoices/invoice-screen-layout';
 import {
   cancelInvoice,
   deleteInvoice,
+  getInvoiceById,
   getInvoices,
   InvoiceValidationError,
 } from '@/features/invoices/invoice-storage';
+import {
+  cancelInvoiceCancelConfirmation,
+  executeInvoiceCancellation,
+  INITIAL_INVOICE_CANCEL_CONFIRMATION_STATE,
+  openInvoiceCancelConfirmation,
+  replaceInvoiceInList,
+  resolveCancelledInvoiceAfterRefresh,
+  type InvoiceCancelConfirmationState,
+} from '@/features/invoices/cancel-confirmation';
 import type { Invoice, InvoiceFormData } from '@/features/invoices/types';
 import { INDIA_STATE_CODES } from '@/features/invoices/types';
 import { firstInvoiceFormError } from '@/features/invoices/validation';
 import { formatINR } from '@/features/quotations/formatting';
-import QuotationForm from '@/features/quotations/quotation-form';
+import QuotationForm, { type QuotationSubmitAction } from '@/features/quotations/quotation-form';
+import { QuotationFinalizationConfirmationModal } from '@/features/quotations/quotation-finalization-confirmation-modal';
+import {
+  cancelQuotationFinalizationConfirmation,
+  executeQuotationFinalization,
+  INITIAL_QUOTATION_FINALIZATION_CONFIRMATION_STATE,
+  openQuotationFinalizationConfirmation,
+  replaceQuotationInList,
+  type QuotationFinalizationConfirmationState,
+} from '@/features/quotations/finalization-confirmation';
+import { QuotationDeleteConfirmationModal } from '@/features/quotations/quotation-delete-confirmation-modal';
+import {
+  cancelQuotationDeleteConfirmation,
+  executeQuotationDeletion,
+  INITIAL_QUOTATION_DELETE_CONFIRMATION_STATE,
+  openQuotationDeleteConfirmation,
+  removeQuotationFromList,
+  type QuotationDeleteConfirmationState,
+} from '@/features/quotations/delete-confirmation';
 import {
   createQuotation,
   deleteQuotation,
+  finalizeQuotation,
   getQuotations,
+  QuotationFinalizeError,
   updateQuotation,
 } from '@/features/quotations/quotation-storage';
 import type { Quotation, QuotationFormData, QuotationItem } from '@/features/quotations/types';
@@ -111,11 +142,11 @@ const Q_STATUS_LABELS: Record<Quotation['status'], string> = {
 };
 
 const Q_STATUS_COLORS: Record<Quotation['status'], { bg: string; text: string }> = {
-  draft:    { bg: '#E8E4DB', text: '#5A5445' },
-  sent:     { bg: '#DDE8F5', text: '#1D4F8C' },
-  accepted: { bg: '#D9EFE2', text: '#1E6040' },
-  declined: { bg: '#F5DEDD', text: '#8C2820' },
-  expired:  { bg: '#E8E4DB', text: '#888070' },
+  draft:     { bg: '#E8E4DB', text: '#5A5445' },
+  sent:      { bg: '#DDE8F5', text: '#1D4F8C' },
+  accepted:  { bg: '#D9EFE2', text: '#1E6040' },
+  declined:  { bg: '#F5DEDD', text: '#8C2820' },
+  expired:   { bg: '#E8E4DB', text: '#888070' },
 };
 
 const INV_STATUS_LABELS: Record<Invoice['status'], string> = {
@@ -141,7 +172,6 @@ const DOC_TYPE_LABELS: Record<Invoice['documentType'], string> = {
 export default function DocumentsRoute() {
   return (
     <View style={{ flex: 1, backgroundColor: Colors.light.background }}>
-      <AmbientBackground />
       <ScreenTransition>
         <DocumentsScreen />
       </ScreenTransition>
@@ -150,20 +180,48 @@ export default function DocumentsRoute() {
 }
 
 function DocumentsScreen() {
-  const params = useLocalSearchParams<{ tab?: string }>();
+  const params = useLocalSearchParams<{ tab?: string; documentId?: string }>();
   const router = useRouter();
   const scheme = useColorScheme();
   const theme = Colors[scheme === 'dark' ? 'dark' : 'light'];
 
   const [pdfBusy, setPdfBusy] = useState<'preview' | 'share' | 'save' | null>(null);
-  const [invoicePreviewVisible, setInvoicePreviewVisible] = useState(false);
+  const [pdfPreview, setPdfPreview] = useState<{
+    url: string;
+    title: string;
+    filename: string;
+    document: 'quotation' | 'invoice';
+  } | null>(null);
   const [shareFallback, setShareFallback] = useState<DocumentShareResult | null>(null);
-  const [pendingFallbackHtml, setPendingFallbackHtml] = useState<string>('');
+
+  const pdfPreviewUrl = pdfPreview?.url;
+  useEffect(() => {
+    return () => {
+      if (pdfPreviewUrl) revokePdfObjectUrl(pdfPreviewUrl);
+    };
+  }, [pdfPreviewUrl]);
+
+  const closePdfPreview = () => {
+    setPdfPreview(null);
+  };
+
+  const openPdfPreview = async (
+    pdfBytes: Uint8Array,
+    title: string,
+    filename: string,
+    documentType: 'quotation' | 'invoice'
+  ) => {
+    if (Platform.OS === 'web') {
+      const url = createPdfObjectUrl(pdfBytes);
+      setPdfPreview({ url, title, filename, document: documentType });
+      return;
+    }
+    await previewPdfBytes(pdfBytes, filename);
+  };
 
   const runDocumentAction = async (
     action: 'share' | 'save',
     params: {
-      html: string;
       filename: string;
       title: string;
       text: string;
@@ -176,7 +234,6 @@ function DocumentsScreen() {
       if (action === 'share') {
         const result = await shareDocumentPdf(params);
         if (result.method === 'fallback') {
-          setPendingFallbackHtml(params.html);
           setShareFallback(result);
         }
       } else {
@@ -196,14 +253,20 @@ function DocumentsScreen() {
 
   const handleQuotationPdf = async (action: 'preview' | 'share' | 'save') => {
     if (!selectedQuotation) return;
-    const html = buildQuotationPdfHtml(selectedQuotation, businessProfile, {
-      includeWatermark: action !== 'preview',
-    });
+    const filename = getQuotationPdfFilename(selectedQuotation);
     if (action === 'preview') {
       if (pdfBusy) return;
       try {
         setPdfBusy('preview');
-        await previewPdfHtml(html);
+        const pdfBytes = buildQuotationPdfBytes(selectedQuotation, businessProfile, {
+          includeWatermark: false,
+        });
+        await openPdfPreview(
+          pdfBytes,
+          `Quotation ${selectedQuotation.quotationNumber}`,
+          filename,
+          'quotation'
+        );
       } catch (error) {
         const message = error instanceof Error ? error.message : 'Unable to open preview.';
         Alert.alert('Preview failed', message);
@@ -213,32 +276,37 @@ function DocumentsScreen() {
       return;
     }
     const { title, text } = buildQuotationShareSummary(selectedQuotation);
-    const pdfBytes = buildQuotationPdfBytes(selectedQuotation, businessProfile, { includeWatermark: true });
-    await runDocumentAction(action, {
-      html,
-      filename: getQuotationPdfFilename(selectedQuotation),
-      title,
-      text,
-      pdfBytes,
+    const pdfBytes = buildQuotationPdfBytes(selectedQuotation, businessProfile, {
+      includeWatermark: true,
     });
+    await runDocumentAction(action, { filename, title, text, pdfBytes });
   };
 
   const handleInvoicePdf = async (action: 'preview' | 'share' | 'save') => {
     if (!selectedInvoice) return;
+    const filename = getInvoicePdfFilename(selectedInvoice);
     if (action === 'preview') {
-      setInvoicePreviewVisible(true);
+      if (pdfBusy) return;
+      try {
+        setPdfBusy('preview');
+        const pdfBytes = buildInvoicePdfBytes(selectedInvoice, { includeWatermark: false });
+        await openPdfPreview(
+          pdfBytes,
+          `Invoice ${selectedInvoice.invoiceNumber ?? 'Draft'}`,
+          filename,
+          'invoice'
+        );
+      } catch (error) {
+        const message = error instanceof Error ? error.message : 'Unable to open preview.';
+        Alert.alert('Preview failed', message);
+      } finally {
+        setPdfBusy(null);
+      }
       return;
     }
-    const html = buildInvoicePdfHtml(selectedInvoice, { includeWatermark: true });
     const { title, text } = buildInvoiceShareSummary(selectedInvoice);
     const pdfBytes = buildInvoicePdfBytes(selectedInvoice, { includeWatermark: true });
-    await runDocumentAction(action, {
-      html,
-      filename: getInvoicePdfFilename(selectedInvoice),
-      title,
-      text,
-      pdfBytes,
-    });
+    await runDocumentAction(action, { filename, title, text, pdfBytes });
   };
 
   // Tab state
@@ -260,6 +328,18 @@ function DocumentsScreen() {
   const [selectedQuotation, setSelectedQuotation] = useState<Quotation | null>(null);
   const [quotationMode, setQuotationMode] = useState<QuotationMode>('list');
   const [quotationSearch, setQuotationSearch] = useState('');
+  const [quotationNotice, setQuotationNotice] = useState<string | null>(null);
+  const [quotationDeleteConfirmation, setQuotationDeleteConfirmation] =
+    useState<QuotationDeleteConfirmationState>(
+      INITIAL_QUOTATION_DELETE_CONFIRMATION_STATE
+    );
+  const quotationDeleteInFlight = useRef(false);
+  const [quotationFormError, setQuotationFormError] = useState<string | null>(null);
+  const [quotationFinalizationConfirmation, setQuotationFinalizationConfirmation] =
+    useState<QuotationFinalizationConfirmationState>(
+      INITIAL_QUOTATION_FINALIZATION_CONFIRMATION_STATE
+    );
+  const quotationFinalizationInFlight = useRef(false);
 
   // Invoice state
   const [invoices, setInvoices] = useState<Invoice[]>([]);
@@ -279,6 +359,12 @@ function DocumentsScreen() {
     error: string | null;
   }>({ visible: false, submitting: false, error: null });
   const invoiceDeleteInFlight = useRef(false);
+  const [invoiceCancelConfirmation, setInvoiceCancelConfirmation] =
+    useState<InvoiceCancelConfirmationState>(
+      INITIAL_INVOICE_CANCEL_CONFIRMATION_STATE
+    );
+  const invoiceCancelInFlight = useRef(false);
+  const [invoiceNotice, setInvoiceNotice] = useState<string | null>(null);
   const profileAvailable =
     businessProfile !== null && !profileLoading && !profileError;
 
@@ -295,19 +381,27 @@ function DocumentsScreen() {
       setQuotations(qs);
       setInvoices(invs);
       setClients(cs);
-      return true;
+      // Reconcile selected records with fresh server state so detail views never
+      // show stale status after mutations/refresh.
+      setSelectedQuotation((prev) => (prev ? qs.find((q) => q.id === prev.id) ?? null : prev));
+      setSelectedInvoice((prev) => (prev ? invs.find((inv) => inv.id === prev.id) ?? null : prev));
+      return { quotations: qs, invoices: invs, clients: cs };
     } catch (error) {
       setLoadError(getClientApiErrorMessage(error, 'Could not load data. Tap to retry.'));
-      return false;
+      return null;
     } finally {
       setLoading(false);
     }
   }, []);
 
-  useEffect(() => {
-    // eslint-disable-next-line react-hooks/set-state-in-effect
-    void loadAll();
-  }, [loadAll]);
+  const refreshClients = useCallback(async () => {
+    try {
+      const cs = await getClients();
+      setClients(cs);
+    } catch {
+      // Load errors are surfaced by loadAll; keep the last known list here.
+    }
+  }, []);
 
   const loadBusinessProfile = useCallback(async () => {
     setProfileLoading(true);
@@ -340,8 +434,36 @@ function DocumentsScreen() {
   useFocusEffect(
     useCallback(() => {
       void loadBusinessProfile();
-    }, [loadBusinessProfile])
+      void loadAll();
+    }, [loadBusinessProfile, loadAll])
   );
+
+  // Open a document selected from the dashboard Recent Documents list.
+  useEffect(() => {
+    const requestedId =
+      typeof params.documentId === 'string' ? params.documentId.trim() : '';
+    if (!requestedId || loading) return;
+    const quotation = quotations.find((item) => item.id === requestedId);
+    if (quotation) {
+      queueMicrotask(() => {
+        setQuotationNotice(null);
+        setQuotationFormError(null);
+        setSelectedQuotation(quotation);
+        setQuotationMode('details');
+        router.setParams({ documentId: '' });
+      });
+      return;
+    }
+    const invoice = invoices.find((item) => item.id === requestedId);
+    if (invoice) {
+      queueMicrotask(() => {
+        setInvoiceNotice(null);
+        setSelectedInvoice(invoice);
+        setInvoiceMode('details');
+        router.setParams({ documentId: '' });
+      });
+    }
+  }, [params.documentId, loading, quotations, invoices, router]);
 
   // ── Filtered lists ────────────────────────────────────────────────────────
 
@@ -377,67 +499,200 @@ function DocumentsScreen() {
 
   // ── Quotation handlers ────────────────────────────────────────────────────
 
-  async function handleCreateQuotation(data: QuotationFormData) {
+  async function handleCreateQuotation(
+    data: QuotationFormData,
+    action: QuotationSubmitAction = 'draft'
+  ) {
+    if (saving) return;
     try {
       setSaving(true);
+      setQuotationFormError(null);
       const clientSnapshot = buildClientSnapshot(data.clientId, clients);
-      await createQuotation(data, clientSnapshot);
+      const created = await createQuotation(data, clientSnapshot, {
+        finalize: action === 'finalize',
+      });
       await loadAll();
+      setQuotationNotice(
+        action === 'finalize'
+          ? `${created.quotationNumber} was marked as sent.`
+          : `${created.quotationNumber} was saved as a draft.`
+      );
       setQuotationMode('list');
-    } catch {
-      Alert.alert('Error', 'Could not save this quotation. Please try again.');
+    } catch (error) {
+      if (error instanceof QuotationFinalizeError) {
+        await showSavedButNotFinalized(error);
+        return;
+      }
+      const message =
+        error instanceof Error && error.message
+          ? error.message
+          : 'Could not save this quotation. Please try again.';
+      setQuotationFormError(message);
     } finally {
       setSaving(false);
     }
   }
 
-  async function handleUpdateQuotation(data: QuotationFormData) {
-    if (!selectedQuotation) return;
+  async function handleUpdateQuotation(
+    data: QuotationFormData,
+    action: QuotationSubmitAction = 'draft'
+  ) {
+    if (!selectedQuotation || saving) return;
     try {
       setSaving(true);
-      const clientSnapshot = buildClientSnapshot(data.clientId, clients);
-      await updateQuotation(selectedQuotation.id, data, clientSnapshot, selectedQuotation.version);
+      setQuotationFormError(null);
+      const clientSnapshot = snapshotForEdit(data.clientId, clients, selectedQuotation);
+      const updated = await updateQuotation(
+        selectedQuotation.id,
+        data,
+        clientSnapshot,
+        selectedQuotation.version,
+        { finalize: action === 'finalize' }
+      );
       await loadAll();
+      setQuotationNotice(
+        action === 'finalize'
+          ? `${updated.quotationNumber} was marked as sent.`
+          : `${updated.quotationNumber} was saved as a draft.`
+      );
       setSelectedQuotation(null);
       setQuotationMode('list');
     } catch (error) {
-      const message = error instanceof Error ? error.message : 'Could not update this quotation. Please try again.';
-      Alert.alert('Error', message);
+      if (error instanceof QuotationFinalizeError) {
+        await showSavedButNotFinalized(error);
+        return;
+      }
+      const message =
+        error instanceof Error && error.message
+          ? error.message
+          : 'Could not update this quotation. Please try again.';
+      setQuotationFormError(message);
     } finally {
       setSaving(false);
+    }
+  }
+
+  // The draft is already saved, so leave the form: resubmitting would duplicate it.
+  async function showSavedButNotFinalized(error: QuotationFinalizeError) {
+    await loadAll();
+    setSelectedQuotation(error.saved);
+    setQuotationMode('details');
+    setQuotationNotice(
+      `${error.saved.quotationNumber} was saved as a draft but could not be finalized: ${error.message}`
+    );
+  }
+
+  function handleFinalizeQuotation() {
+    if (!selectedQuotation || selectedQuotation.status !== 'draft' || saving) return;
+    setQuotationNotice(null);
+    setQuotationFinalizationConfirmation(openQuotationFinalizationConfirmation());
+  }
+
+  function cancelFinalizeQuotation() {
+    if (quotationFinalizationInFlight.current) return;
+    setQuotationFinalizationConfirmation((prev) =>
+      cancelQuotationFinalizationConfirmation(prev)
+    );
+  }
+
+  async function confirmFinalizeQuotation() {
+    if (
+      !selectedQuotation ||
+      selectedQuotation.status !== 'draft' ||
+      quotationFinalizationInFlight.current
+    ) {
+      return;
+    }
+    const target = selectedQuotation;
+    quotationFinalizationInFlight.current = true;
+    try {
+      const result = await executeQuotationFinalization(
+        quotationFinalizationConfirmation,
+        target.id,
+        () => finalizeQuotation(target.id, target.version),
+        (error) =>
+          error instanceof Error && error.message
+            ? error.message
+            : 'Could not finalize this quotation. Please try again.',
+        (started) => setQuotationFinalizationConfirmation(started)
+      );
+      setQuotationFinalizationConfirmation(result.state);
+      if (result.quotation) {
+        const finalized = result.quotation;
+        setQuotations((prev) => replaceQuotationInList(prev, finalized));
+        setSelectedQuotation(finalized);
+        setQuotationNotice(
+          `${finalized.quotationNumber} was marked as sent and can no longer be edited or deleted.`
+        );
+        const refreshed = await loadAll();
+        if (!refreshed) {
+          setLoadError(
+            'Quotation was finalized, but the document list could not be refreshed.'
+          );
+        }
+      }
+    } finally {
+      quotationFinalizationInFlight.current = false;
     }
   }
 
   function handleDeleteQuotation() {
-    if (!selectedQuotation) return;
-    Alert.alert(
-      'Delete quotation?',
-      `${selectedQuotation.quotationNumber} will be permanently deleted.`,
-      [
-        { text: 'Cancel', style: 'cancel' },
-        {
-          text: 'Delete',
-          style: 'destructive',
-          onPress: async () => {
-            try {
-              await deleteQuotation(selectedQuotation.id, selectedQuotation.version);
-              await loadAll();
-              setSelectedQuotation(null);
-              setQuotationMode('list');
-            } catch (error) {
-              const message = error instanceof Error ? error.message : 'Could not delete this quotation.';
-              Alert.alert('Error', message);
-            }
-          },
-        },
-      ]
+    if (!selectedQuotation || quotationDeleteInFlight.current) return;
+    setQuotationNotice(null);
+    setQuotationDeleteConfirmation(openQuotationDeleteConfirmation());
+  }
+
+  function cancelDeleteQuotation() {
+    if (quotationDeleteInFlight.current) return;
+    setQuotationDeleteConfirmation((prev) =>
+      cancelQuotationDeleteConfirmation(prev)
     );
   }
 
+  async function confirmDeleteQuotation() {
+    if (!selectedQuotation || quotationDeleteInFlight.current) return;
+    const target = selectedQuotation;
+    quotationDeleteInFlight.current = true;
+    try {
+      const result = await executeQuotationDeletion(
+        quotationDeleteConfirmation,
+        target.id,
+        () => deleteQuotation(target.id, target.version),
+        (error) =>
+          error instanceof Error && error.message
+            ? error.message
+            : 'Could not delete this quotation. Please try again.',
+        (started) => setQuotationDeleteConfirmation(started)
+      );
+      setQuotationDeleteConfirmation(result.state);
+      if (result.deletedQuotationId) {
+        setQuotations((prev) =>
+          removeQuotationFromList(prev, result.deletedQuotationId as string)
+        );
+        setSelectedQuotation(null);
+        setQuotationMode('list');
+        setQuotationNotice(`${target.quotationNumber} was deleted.`);
+      }
+    } finally {
+      quotationDeleteInFlight.current = false;
+    }
+  }
+
+  function openNewQuotation() {
+    setQuotationNotice(null);
+    setQuotationFormError(null);
+    setQuotationMode('add');
+    void refreshClients();
+  }
+
   function goBackQuotation() {
+    setQuotationFinalizationConfirmation(
+      INITIAL_QUOTATION_FINALIZATION_CONFIRMATION_STATE
+    );
     if (quotationMode === 'edit') {
       setQuotationMode('details');
     } else {
+      setQuotationFormError(null);
       setSelectedQuotation(null);
       setQuotationMode('list');
     }
@@ -464,11 +719,12 @@ function DocumentsScreen() {
     if (!selectedInvoice || saving || profileLoading || !businessProfile) return;
     try {
       setSaving(true);
-      const clientSnapshot = buildClientSnapshot(data.clientId, clients);
+      const clientSnapshot = snapshotForEdit(data.clientId, clients, selectedInvoice);
       await updateInvoiceWithBusinessProfile(
         selectedInvoice.id,
         data,
-        clientSnapshot
+        clientSnapshot,
+        selectedInvoice.version
       );
       await loadAll();
       setSelectedInvoice(null);
@@ -482,6 +738,7 @@ function DocumentsScreen() {
 
   function handleDeleteInvoice() {
     if (!selectedInvoice) return;
+    if (selectedInvoice.status !== 'draft' && selectedInvoice.status !== 'cancelled') return;
     setInvoiceDeleteConfirmation({ visible: true, submitting: false, error: null });
   }
 
@@ -492,14 +749,20 @@ function DocumentsScreen() {
 
   async function confirmDeleteInvoice() {
     if (!selectedInvoice || invoiceDeleteInFlight.current) return;
+    if (selectedInvoice.status !== 'draft' && selectedInvoice.status !== 'cancelled') return;
     invoiceDeleteInFlight.current = true;
     setInvoiceDeleteConfirmation((prev) => ({ ...prev, submitting: true, error: null }));
+    const target = selectedInvoice;
     try {
-      await deleteInvoice(selectedInvoice.id);
+      await deleteInvoice(target.id, target.version);
       await loadAll();
       setInvoiceDeleteConfirmation({ visible: false, submitting: false, error: null });
+      setInvoices((prev) => prev.filter((inv) => inv.id !== target.id));
       setSelectedInvoice(null);
       setInvoiceMode('list');
+      setInvoiceNotice(
+        `${target.invoiceNumber ?? 'Draft invoice'} was deleted.`
+      );
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Could not delete this invoice.';
       setInvoiceDeleteConfirmation((prev) => ({ ...prev, submitting: false, error: message }));
@@ -520,7 +783,7 @@ function DocumentsScreen() {
     try {
       const execution = await executeFinalizationConfirmation(
         finalizationConfirmation,
-        () => finalizeInvoiceWithBusinessProfile(selectedInvoice.id),
+        () => finalizeInvoiceWithBusinessProfile(selectedInvoice.id, selectedInvoice.version),
         (started) => {
           setFinalizationConfirmation(started);
           setSaving(true);
@@ -537,7 +800,7 @@ function DocumentsScreen() {
       if (execution.value) {
         const completion = completeSuccessfulFinalization(
           execution.value,
-          async () => loadAll()
+          async () => (await loadAll()) !== null
         );
         setSelectedInvoice(execution.value);
         setFinalizationConfirmation(INITIAL_FINALIZATION_CONFIRMATION_STATE);
@@ -570,27 +833,91 @@ function DocumentsScreen() {
   }
 
   function handleCancelInvoice() {
-    if (!selectedInvoice) return;
-    Alert.alert(
-      'Cancel invoice?',
-      `${selectedInvoice.invoiceNumber ?? 'This invoice'} will be permanently cancelled. The invoice number will be retired and never reused.`,
-      [
-        { text: 'Go back', style: 'cancel' },
-        {
-          text: 'Cancel invoice',
-          style: 'destructive',
-          onPress: async () => {
-            try {
-              const cancelled = await cancelInvoice(selectedInvoice.id);
-              await loadAll();
-              setSelectedInvoice(cancelled);
-            } catch {
-              Alert.alert('Error', 'Could not cancel this invoice.');
-            }
-          },
-        },
-      ]
+    if (
+      !selectedInvoice ||
+      selectedInvoice.status !== 'finalized' ||
+      invoiceCancelInFlight.current
+    ) {
+      return;
+    }
+    setInvoiceNotice(null);
+    setInvoiceCancelConfirmation(openInvoiceCancelConfirmation());
+  }
+
+  function cancelCancelInvoice() {
+    if (invoiceCancelInFlight.current) return;
+    setInvoiceCancelConfirmation((prev) =>
+      cancelInvoiceCancelConfirmation(prev)
     );
+  }
+
+  async function confirmCancelInvoice() {
+    if (
+      !selectedInvoice ||
+      selectedInvoice.status !== 'finalized' ||
+      invoiceCancelInFlight.current
+    ) {
+      return;
+    }
+    const target = selectedInvoice;
+    invoiceCancelInFlight.current = true;
+    try {
+      const result = await executeInvoiceCancellation(
+        invoiceCancelConfirmation,
+        target.id,
+        () => cancelInvoice(target.id, target.version),
+        (error) =>
+          error instanceof Error && error.message
+            ? error.message
+            : 'Could not cancel this invoice. Please try again.',
+        (started) => setInvoiceCancelConfirmation(started)
+      );
+      setInvoiceCancelConfirmation(result.state);
+      if (result.invoice) {
+        // Never trust the cancel response alone. Re-fetch server truth.
+        const refreshedInvoice = await getInvoiceById(target.id);
+        const refreshed = await loadAll();
+        const resolved = resolveCancelledInvoiceAfterRefresh(
+          target.id,
+          result.invoice,
+          refreshed?.invoices,
+          refreshedInvoice
+        );
+        const serverInvoice = resolved.serverInvoice;
+
+        if (!resolved.confirmed) {
+          setSelectedInvoice(serverInvoice);
+          setInvoices((prev) => replaceInvoiceInList(prev, serverInvoice));
+          setInvoiceNotice(null);
+          setLoadError(
+            `Cancellation was not confirmed. Invoice is still ${INV_STATUS_LABELS[serverInvoice.status].toLowerCase()}.`
+          );
+          return;
+        }
+
+        setInvoices((prev) => replaceInvoiceInList(prev, serverInvoice));
+        setSelectedInvoice(serverInvoice);
+        setInvoiceNotice(
+          `${serverInvoice.invoiceNumber ?? 'Invoice'} was cancelled. Its number, historical details and audit history were retained.`
+        );
+        if (!refreshed) {
+          setLoadError(
+            'Invoice was cancelled, but the document list could not be refreshed.'
+          );
+        }
+      }
+    } catch (error) {
+      // If refetch after a cancel response failed, sync from server when possible.
+      const message =
+        error instanceof Error && error.message
+          ? error.message
+          : 'Could not confirm invoice cancellation. Please refresh and try again.';
+      setInvoiceNotice(null);
+      setLoadError(message);
+      await loadAll().catch(() => undefined);
+    } finally {
+      invoiceCancelInFlight.current = false;
+    }
   }
 
   async function handleConvertQuotation(
@@ -602,7 +929,8 @@ function DocumentsScreen() {
     setConversionQuotation(null);
     try {
       setSaving(true);
-      const clientSnapshot = buildClientSnapshot(quotation.clientId ?? '', clients);
+      const clientSnapshot =
+        buildClientSnapshot(quotation.clientId ?? '', clients) ?? quotation.clientSnapshot;
       await convertQuotationWithBusinessProfile(
         quotation,
         clientSnapshot,
@@ -650,9 +978,11 @@ function DocumentsScreen() {
   }
 
   function goBackInvoice() {
+    setInvoiceCancelConfirmation(INITIAL_INVOICE_CANCEL_CONFIRMATION_STATE);
     if (invoiceMode === 'edit') {
       setInvoiceMode('details');
     } else {
+      setInvoiceNotice(null);
       setSelectedInvoice(null);
       setInvoiceMode('list');
     }
@@ -671,9 +1001,10 @@ function DocumentsScreen() {
           <View style={styles.content}>
             <QuotationForm
               clients={clients}
+              saving={saving}
+              errorMessage={quotationFormError}
               onSubmit={handleCreateQuotation}
               onCancel={goBackQuotation}
-              submitLabel={saving ? 'Saving…' : 'Save quotation'}
             />
           </View>
         </View>
@@ -702,9 +1033,11 @@ function DocumentsScreen() {
             <QuotationForm
               initialValues={initialValues}
               clients={clients}
+              isEditing
+              saving={saving}
+              errorMessage={quotationFormError}
               onSubmit={handleUpdateQuotation}
               onCancel={goBackQuotation}
-              submitLabel={saving ? 'Updating…' : 'Update quotation'}
             />
           </View>
         </View>
@@ -720,6 +1053,31 @@ function DocumentsScreen() {
                 ← Quotations
               </Text>
             </Pressable>
+
+            {quotationNotice ? (
+              <View
+                style={[
+                  styles.notice,
+                  {
+                    backgroundColor: theme.successSoft,
+                    borderColor: theme.success,
+                  },
+                ]}
+              >
+                <Text
+                  accessibilityRole="text"
+                  style={[styles.noticeText, { color: theme.success }]}
+                >
+                  {quotationNotice}
+                </Text>
+              </View>
+            ) : null}
+
+            {loadError ? (
+              <Pressable onPress={() => void loadAll()}>
+                <Text style={[styles.errorRetry, { color: theme.accent }]}>{loadError}</Text>
+              </Pressable>
+            ) : null}
 
             <View style={styles.detailHeader}>
               <View style={styles.detailHeaderMain}>
@@ -815,13 +1173,31 @@ function DocumentsScreen() {
               {selectedQuotation.status === 'draft' ? (
                 <>
                   <Pressable
-                    onPress={() => setQuotationMode('edit')}
+                    onPress={handleFinalizeQuotation}
+                    disabled={
+                      saving ||
+                      quotationFinalizationConfirmation.visible ||
+                      quotationDeleteConfirmation.visible
+                    }
+                    style={[styles.actionBtn, { backgroundColor: theme.success }]}
+                  >
+                    <Text style={styles.actionBtnTextPrimary}>Finalize quotation</Text>
+                  </Pressable>
+                  <Pressable
+                    onPress={() => {
+                      setQuotationFormError(null);
+                      setQuotationMode('edit');
+                    }}
                     style={[styles.actionBtn, { backgroundColor: theme.accent }]}
                   >
                     <Text style={styles.actionBtnTextPrimary}>Edit quotation</Text>
                   </Pressable>
                   <Pressable
                     onPress={handleDeleteQuotation}
+                    disabled={
+                      quotationDeleteConfirmation.visible ||
+                      quotationFinalizationConfirmation.visible
+                    }
                     style={[styles.actionBtn, { borderWidth: 1, borderColor: theme.accent }]}
                   >
                     <Text style={[styles.actionBtnTextOutline, { color: theme.accent }]}>
@@ -832,6 +1208,21 @@ function DocumentsScreen() {
               ) : null}
             </View>
           </ScrollView>
+        <PdfPreviewModal
+          visible={pdfPreview !== null}
+          pdfUrl={pdfPreview?.url ?? null}
+          title={pdfPreview?.title ?? 'Document Preview'}
+          filename={pdfPreview?.filename ?? ''}
+          theme={theme}
+          busyAction={pdfBusy}
+          onClose={closePdfPreview}
+          onShare={() => {
+            if (pdfPreview?.document === 'quotation') void handleQuotationPdf('share');
+          }}
+          onSave={() => {
+            if (pdfPreview?.document === 'quotation') void handleQuotationPdf('save');
+          }}
+        />
         <ShareFallbackModal
           sharePayload={shareFallback}
           theme={theme}
@@ -841,13 +1232,26 @@ function DocumentsScreen() {
             const payload = shareFallback;
             setShareFallback(null);
             void runDocumentAction('save', {
-              html: pendingFallbackHtml,
               filename: payload.filename,
               title: payload.title,
               text: payload.text,
               pdfBytes: payload.pdfBytes ?? new Uint8Array(),
             });
           }}
+        />
+        <QuotationDeleteConfirmationModal
+          quotationNumber={selectedQuotation.quotationNumber}
+          theme={theme}
+          confirmation={quotationDeleteConfirmation}
+          onCancel={cancelDeleteQuotation}
+          onConfirm={() => void confirmDeleteQuotation()}
+        />
+        <QuotationFinalizationConfirmationModal
+          quotationNumber={selectedQuotation.quotationNumber}
+          theme={theme}
+          confirmation={quotationFinalizationConfirmation}
+          onCancel={cancelFinalizeQuotation}
+          onConfirm={() => void confirmFinalizeQuotation()}
         />
         </View>
       );
@@ -867,8 +1271,27 @@ function DocumentsScreen() {
             Estimates and proposals for your clients.
           </Text>
 
+          {quotationNotice ? (
+            <View
+              style={[
+                styles.notice,
+                {
+                  backgroundColor: theme.successSoft,
+                  borderColor: theme.success,
+                },
+              ]}
+            >
+              <Text
+                accessibilityRole="text"
+                style={[styles.noticeText, { color: theme.success }]}
+              >
+                {quotationNotice}
+              </Text>
+            </View>
+          ) : null}
+
           <Pressable
-            onPress={() => setQuotationMode('add')}
+            onPress={openNewQuotation}
             style={[styles.addBtn, { backgroundColor: theme.accent }]}
           >
             <Text style={styles.addBtnText}>+ New quotation</Text>
@@ -904,7 +1327,12 @@ function DocumentsScreen() {
               {filteredQuotations.map((q) => (
                 <Pressable
                   key={q.id}
-                  onPress={() => { setSelectedQuotation(q); setQuotationMode('details'); }}
+                  onPress={() => {
+                    setQuotationNotice(null);
+                    setQuotationFormError(null);
+                    setSelectedQuotation(q);
+                    setQuotationMode('details');
+                  }}
                   style={[styles.card, { backgroundColor: theme.backgroundElement, borderColor: theme.border }]}
                 >
                   <View style={styles.cardTop}>
@@ -1032,6 +1460,7 @@ function DocumentsScreen() {
     const inv = selectedInvoice;
     const isDraft = inv.status === 'draft';
     const isFinalized = inv.status === 'finalized';
+    const isCancelled = inv.status === 'cancelled';
     const statusColors = INV_STATUS_COLORS[inv.status];
     const summary = inv.taxSummary;
 
@@ -1046,11 +1475,47 @@ function DocumentsScreen() {
         deleteConfirmation={invoiceDeleteConfirmation}
         onCancelDelete={cancelDeleteInvoice}
         onConfirmDelete={() => void confirmDeleteInvoice()}
+        cancelConfirmation={invoiceCancelConfirmation}
+        cancelInvoiceNumber={inv.invoiceNumber}
+        onCancelCancel={cancelCancelInvoice}
+        onConfirmCancel={() => void confirmCancelInvoice()}
+        deleteTitle={inv.status === 'cancelled' ? 'Delete cancelled invoice?' : 'Delete draft invoice?'}
+        deleteMessage={
+          inv.status === 'cancelled'
+            ? `${inv.invoiceNumber ?? 'This cancelled invoice'} will be permanently deleted from your records. This action cannot be undone. The invoice number will not be reused.`
+            : 'This draft invoice will be permanently deleted. This action cannot be undone.'
+        }
+        deleteConfirmLabel="Delete"
       >
         <ScrollView contentContainerStyle={styles.content}>
           <Pressable onPress={goBackInvoice} hitSlop={8}>
             <Text style={[styles.backLink, { color: theme.accent }]}>← Invoices</Text>
           </Pressable>
+
+          {invoiceNotice ? (
+            <View
+              style={[
+                styles.notice,
+                {
+                  backgroundColor: theme.successSoft,
+                  borderColor: theme.success,
+                },
+              ]}
+            >
+              <Text
+                accessibilityRole="text"
+                style={[styles.noticeText, { color: theme.success }]}
+              >
+                {invoiceNotice}
+              </Text>
+            </View>
+          ) : null}
+
+          {loadError ? (
+            <Pressable onPress={() => void loadAll()}>
+              <Text style={[styles.errorRetry, { color: theme.accent }]}>{loadError}</Text>
+            </Pressable>
+          ) : null}
 
           {/* Header */}
           <View style={styles.detailHeader}>
@@ -1253,23 +1718,55 @@ function DocumentsScreen() {
             {isFinalized ? (
               <Pressable
                 onPress={handleCancelInvoice}
-                style={[styles.actionBtn, { borderWidth: 1, borderColor: theme.accent }]}
+                disabled={invoiceCancelConfirmation.visible || invoiceCancelConfirmation.submitting}
+                style={[
+                  styles.actionBtn,
+                  {
+                    borderWidth: 1,
+                    borderColor: theme.accent,
+                    opacity: invoiceCancelConfirmation.visible ? 0.6 : 1,
+                  },
+                ]}
               >
                 <Text style={[styles.actionBtnTextOutline, { color: theme.accent }]}>
                   Cancel invoice
                 </Text>
               </Pressable>
             ) : null}
+            {isCancelled ? (
+              <Pressable
+                onPress={handleDeleteInvoice}
+                disabled={invoiceDeleteConfirmation.visible || invoiceDeleteConfirmation.submitting}
+                style={[
+                  styles.actionBtn,
+                  {
+                    borderWidth: 1,
+                    borderColor: theme.accent,
+                    opacity: invoiceDeleteConfirmation.visible ? 0.6 : 1,
+                  },
+                ]}
+              >
+                <Text style={[styles.actionBtnTextOutline, { color: theme.accent }]}>
+                  Delete cancelled invoice
+                </Text>
+              </Pressable>
+            ) : null}
           </View>
         </ScrollView>
-        <InvoicePreviewModal
-          visible={invoicePreviewVisible}
-          invoice={inv}
+        <PdfPreviewModal
+          visible={pdfPreview !== null}
+          pdfUrl={pdfPreview?.url ?? null}
+          title={pdfPreview?.title ?? 'Document Preview'}
+          filename={pdfPreview?.filename ?? ''}
           theme={theme}
           busyAction={pdfBusy}
-          onClose={() => setInvoicePreviewVisible(false)}
-          onShare={() => void handleInvoicePdf('share')}
-          onSave={() => void handleInvoicePdf('save')}
+          onClose={closePdfPreview}
+          onShare={() => {
+            if (pdfPreview?.document === 'invoice') void handleInvoicePdf('share');
+          }}
+          onSave={() => {
+            if (pdfPreview?.document === 'invoice') void handleInvoicePdf('save');
+          }}
         />
         <ShareFallbackModal
           sharePayload={shareFallback}
@@ -1280,7 +1777,6 @@ function DocumentsScreen() {
             const payload = shareFallback;
             setShareFallback(null);
             void runDocumentAction('save', {
-              html: pendingFallbackHtml,
               filename: payload.filename,
               title: payload.title,
               text: payload.text,
@@ -1303,8 +1799,19 @@ function DocumentsScreen() {
       onCancelFinalization={cancelFinalizeInvoice}
       onConfirmFinalization={() => void confirmFinalizeInvoice()}
       deleteConfirmation={invoiceDeleteConfirmation}
+      deleteTitle={selectedInvoice?.status === 'cancelled' ? 'Delete cancelled invoice?' : 'Delete draft invoice?'}
+      deleteMessage={
+        selectedInvoice?.status === 'cancelled'
+          ? `${selectedInvoice.invoiceNumber ?? 'This cancelled invoice'} will be permanently deleted from your records. This action cannot be undone. The invoice number will not be reused.`
+          : 'This draft invoice will be permanently deleted. This action cannot be undone.'
+      }
+      deleteConfirmLabel="Delete"
       onCancelDelete={cancelDeleteInvoice}
       onConfirmDelete={() => void confirmDeleteInvoice()}
+      cancelConfirmation={invoiceCancelConfirmation}
+      cancelInvoiceNumber={selectedInvoice?.invoiceNumber}
+      onCancelCancel={cancelCancelInvoice}
+      onConfirmCancel={() => void confirmCancelInvoice()}
     >
       <ScrollView
         keyboardShouldPersistTaps="handled"
@@ -1388,7 +1895,11 @@ function DocumentsScreen() {
               return (
                 <Pressable
                   key={inv.id}
-                  onPress={() => { setSelectedInvoice(inv); setInvoiceMode('details'); }}
+                  onPress={() => {
+                    setInvoiceNotice(null);
+                    setSelectedInvoice(inv);
+                    setInvoiceMode('details');
+                  }}
                   style={[styles.card, { backgroundColor: theme.backgroundElement, borderColor: theme.border }]}
                 >
                   <View style={styles.cardTop}>
@@ -1535,6 +2046,38 @@ function TabSwitcher({
   onSwitch: (tab: DocTab) => void;
   theme: (typeof Colors)[keyof typeof Colors];
 }) {
+  const reducedMotion = useReducedMotion();
+  const [layouts, setLayouts] = useState<Record<string, { x: number; width: number }>>({});
+  const indicatorX = useSharedValue(0);
+  const indicatorWidth = useSharedValue(0);
+  const indicatorOpacity = useSharedValue(0);
+
+  useEffect(() => {
+    const layout = layouts[active];
+    if (!layout) return;
+    if (reducedMotion) {
+      indicatorX.value = layout.x;
+      indicatorWidth.value = layout.width;
+      indicatorOpacity.value = 1;
+      return;
+    }
+    if (indicatorOpacity.value === 0) {
+      indicatorX.value = layout.x;
+      indicatorWidth.value = layout.width;
+      indicatorOpacity.value = withTiming(1, { duration: 150 });
+      return;
+    }
+    const spring = { damping: 22, stiffness: 220, mass: 0.9 };
+    indicatorX.value = withSpring(layout.x, spring);
+    indicatorWidth.value = withSpring(layout.width, spring);
+  }, [active, indicatorOpacity, indicatorWidth, indicatorX, layouts, reducedMotion]);
+
+  const indicatorStyle = useAnimatedStyle(() => ({
+    transform: [{ translateX: indicatorX.value }],
+    width: indicatorWidth.value,
+    opacity: indicatorOpacity.value,
+  }));
+
   return (
     <View style={[styles.tabBar, { borderBottomColor: theme.border }]}>
       {(['quotations', 'invoices'] as DocTab[]).map((tab) => {
@@ -1542,11 +2085,18 @@ function TabSwitcher({
         return (
           <Pressable
             key={tab}
+            accessibilityRole="tab"
+            aria-selected={isActive}
             onPress={() => onSwitch(tab)}
-            style={[
-              styles.tabItem,
-              isActive && [styles.tabItemActive, { borderBottomColor: theme.accent }],
-            ]}
+            onLayout={(e: LayoutChangeEvent) => {
+              const { x, width } = e.nativeEvent.layout;
+              setLayouts((prev) => {
+                const cur = prev[tab];
+                if (cur && cur.x === x && cur.width === width) return prev;
+                return { ...prev, [tab]: { x, width } };
+              });
+            }}
+            style={styles.tabItem}
           >
             <Text
               style={[
@@ -1559,6 +2109,10 @@ function TabSwitcher({
           </Pressable>
         );
       })}
+      <Animated.View
+        pointerEvents="none"
+        style={[styles.tabIndicator, { backgroundColor: theme.accent }, indicatorStyle]}
+      />
     </View>
   );
 }
@@ -1793,6 +2347,16 @@ function buildClientSnapshot(
   };
 }
 
+/** Keeps the stored snapshot when the linked client has since been deleted. */
+function snapshotForEdit(
+  clientId: string,
+  clients: Client[],
+  existing: Pick<Quotation, 'clientId' | 'clientSnapshot'>
+) {
+  if (!clientId && !existing.clientId) return existing.clientSnapshot;
+  return buildClientSnapshot(clientId, clients);
+}
+
 function formatDate(iso: string): string {
   return new Date(iso).toLocaleDateString('en-IN', {
     day: 'numeric',
@@ -1820,14 +2384,19 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     borderBottomWidth: StyleSheet.hairlineWidth,
     marginBottom: Spacing.four,
+    position: 'relative',
   },
   tabItem: {
     flex: 1,
     paddingVertical: Spacing.two + 2,
     alignItems: 'center',
   },
-  tabItemActive: {
-    borderBottomWidth: 2,
+  tabIndicator: {
+    position: 'absolute',
+    left: 0,
+    bottom: 0,
+    height: 2,
+    borderRadius: 1,
   },
   tabLabel: {
     fontFamily: Fonts.sans,
@@ -1845,6 +2414,19 @@ const styles = StyleSheet.create({
     fontSize: 15,
     lineHeight: 22,
     marginBottom: Spacing.four,
+  },
+  notice: {
+    borderWidth: 1,
+    borderRadius: 12,
+    paddingHorizontal: Spacing.three,
+    paddingVertical: Spacing.two,
+    marginBottom: Spacing.three,
+  },
+  noticeText: {
+    fontFamily: Fonts.sans,
+    fontSize: 13,
+    lineHeight: 20,
+    fontWeight: '600',
   },
   addRow: {
     flexDirection: 'row',
