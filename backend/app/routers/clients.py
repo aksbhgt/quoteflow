@@ -333,12 +333,26 @@ def delete_client(
                 return replay_response(latest, operation="delete", resource_id=client_id, fingerprint=fingerprint)
             raise HTTPException(status_code=409, detail={"code": "VERSION_CONFLICT", "message": "The client version is stale."})
 
-        quotation_ref = db.quotations.find_one({"account_uid": uid, "client_id": client_id}, {"_id": 1}, session=session)
-        if quotation_ref:
-            raise HTTPException(status_code=409, detail={"code": "CLIENT_REFERENCED", "message": "Client is referenced by existing quotations and cannot be deleted."})
-        invoice_ref = db.invoices.find_one({"account_uid": uid, "client_id": client_id}, {"_id": 1}, session=session)
-        if invoice_ref:
-            raise HTTPException(status_code=409, detail={"code": "CLIENT_REFERENCED", "message": "Client is referenced by existing invoices and cannot be deleted."})
+        # Preserve historical quotations/invoices and their customer snapshots.
+        # Only remove the dangling client link so documents stay readable and
+        # drafts remain editable without recreating or cascading financial data.
+        for collection in (db.quotations, db.invoices):
+            refs = list(
+                collection.find(
+                    {"account_uid": uid, "client_id": client_id},
+                    session=session,
+                )
+            )
+            for ref in refs:
+                collection.update_one(
+                    {
+                        "_id": ref["_id"],
+                        "account_uid": uid,
+                        "client_id": client_id,
+                    },
+                    {"$set": {"client_id": None}},
+                    session=session,
+                )
 
         deleted = db.clients.delete_one({"_id": current["_id"], "account_uid": uid, "version": expected_version}, session=session)
         if deleted.deleted_count == 0:

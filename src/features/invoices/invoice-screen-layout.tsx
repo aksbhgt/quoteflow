@@ -10,6 +10,7 @@ import type { StyleProp, ViewStyle } from 'react-native';
 
 import { Colors, Fonts, Spacing } from '@/constants/theme';
 import type { FinalizationConfirmationState } from '@/features/invoices/finalization-confirmation';
+import type { InvoiceCancelConfirmationState } from '@/features/invoices/cancel-confirmation';
 
 type Theme = (typeof Colors)[keyof typeof Colors];
 
@@ -28,8 +29,15 @@ type InvoiceScreenLayoutProps = {
   onCancelFinalization: () => void;
   onConfirmFinalization: () => void;
   deleteConfirmation?: InvoiceDeleteConfirmationState;
+  deleteTitle?: string;
+  deleteMessage?: string;
+  deleteConfirmLabel?: string;
   onCancelDelete?: () => void;
   onConfirmDelete?: () => void;
+  cancelConfirmation?: InvoiceCancelConfirmationState;
+  cancelInvoiceNumber?: string | null;
+  onCancelCancel?: () => void;
+  onConfirmCancel?: () => void;
 };
 
 export function InvoiceScreenLayout({
@@ -41,8 +49,15 @@ export function InvoiceScreenLayout({
   onCancelFinalization,
   onConfirmFinalization,
   deleteConfirmation,
+  deleteTitle = 'Delete invoice?',
+  deleteMessage = 'This invoice will be permanently deleted. This action cannot be undone.',
+  deleteConfirmLabel = 'Delete',
   onCancelDelete,
   onConfirmDelete,
+  cancelConfirmation,
+  cancelInvoiceNumber = null,
+  onCancelCancel,
+  onConfirmCancel,
 }: InvoiceScreenLayoutProps) {
   return (
     <View style={style}>
@@ -129,10 +144,10 @@ export function InvoiceScreenLayout({
         <View accessibilityViewIsModal importantForAccessibility="yes" style={styles.finalizationOverlay}>
           <View style={[styles.finalizationDialog, { backgroundColor: theme.backgroundElement, borderColor: theme.border }]}>
             <Text accessibilityRole="header" style={[styles.finalizationTitle, { color: theme.text }]}>
-              Delete draft invoice?
+              {deleteTitle}
             </Text>
             <Text style={[styles.finalizationMessage, { color: theme.textSecondary }]}>
-              This draft invoice will be permanently deleted. This action cannot be undone.
+              {deleteMessage}
             </Text>
             {deleteConfirmation?.error ? (
               <Text accessibilityRole="alert" style={[styles.finalizationError, { color: theme.accent }]}>
@@ -142,7 +157,7 @@ export function InvoiceScreenLayout({
             <View style={styles.finalizationActions}>
               <Pressable
                 accessibilityRole="button"
-                accessibilityLabel="Cancel delete draft invoice"
+                accessibilityLabel="Cancel invoice deletion"
                 disabled={deleteConfirmation?.submitting}
                 onPress={onCancelDelete}
                 style={[styles.finalizationButton, { borderColor: theme.outline, backgroundColor: theme.backgroundElement, opacity: deleteConfirmation?.submitting ? 0.6 : 1 }]}
@@ -151,13 +166,60 @@ export function InvoiceScreenLayout({
               </Pressable>
               <Pressable
                 accessibilityRole="button"
-                accessibilityLabel="Confirm delete draft invoice"
+                accessibilityLabel="Confirm invoice deletion"
                 disabled={deleteConfirmation?.submitting}
                 onPress={onConfirmDelete}
                 style={[styles.finalizationButton, { backgroundColor: '#B85C5C', opacity: deleteConfirmation?.submitting ? 0.7 : 1 }]}
               >
                 <Text style={styles.finalizationConfirmText}>
-                  {deleteConfirmation?.submitting ? 'Deleting...' : 'Delete'}
+                  {deleteConfirmation?.submitting ? 'Deleting...' : deleteConfirmLabel}
+                </Text>
+              </Pressable>
+            </View>
+          </View>
+        </View>
+      </Modal>
+
+      <Modal
+        visible={cancelConfirmation?.visible ?? false}
+        animationType="fade"
+        transparent
+        onRequestClose={() => {
+          if (!cancelConfirmation?.submitting) onCancelCancel?.();
+        }}
+      >
+        <View accessibilityViewIsModal importantForAccessibility="yes" style={styles.finalizationOverlay}>
+          <View style={[styles.finalizationDialog, { backgroundColor: theme.backgroundElement, borderColor: theme.border }]}>
+            <Text accessibilityRole="header" style={[styles.finalizationTitle, { color: theme.text }]}>
+              Cancel invoice?
+            </Text>
+            <Text style={[styles.finalizationMessage, { color: theme.textSecondary }]}>
+              {`${cancelInvoiceNumber ?? 'This invoice'} will be marked as cancelled. The invoice number and all historical details, totals and audit logs will be retained and never reused. Existing clients and quotations are not changed.`}
+            </Text>
+            {cancelConfirmation?.error ? (
+              <Text accessibilityRole="alert" style={[styles.finalizationError, { color: theme.accent }]}>
+                {cancelConfirmation.error}
+              </Text>
+            ) : null}
+            <View style={styles.finalizationActions}>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Go back without cancelling invoice"
+                disabled={cancelConfirmation?.submitting}
+                onPress={onCancelCancel}
+                style={[styles.finalizationButton, { borderColor: theme.outline, backgroundColor: theme.backgroundElement, opacity: cancelConfirmation?.submitting ? 0.6 : 1 }]}
+              >
+                <Text style={[styles.finalizationCancelText, { color: theme.accent }]}>Go back</Text>
+              </Pressable>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Confirm invoice cancellation"
+                disabled={cancelConfirmation?.submitting}
+                onPress={onConfirmCancel}
+                style={[styles.finalizationButton, { backgroundColor: '#B85C5C', opacity: cancelConfirmation?.submitting ? 0.7 : 1 }]}
+              >
+                <Text style={styles.finalizationConfirmText}>
+                  {cancelConfirmation?.submitting ? 'Cancelling...' : 'Cancel invoice'}
                 </Text>
               </Pressable>
             </View>

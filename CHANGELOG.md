@@ -2,6 +2,22 @@
 
 All notable project changes are recorded here.
 
+## 2026-12-29 — Release-readiness audit
+
+### Fixed
+- New accounts were blocked at "Account setup needs attention" (403 `ACCOUNT_NOT_FOUND` not handled).
+- Quotation to invoice conversion failed for composition/unregistered businesses and dropped the quotation-level discount.
+- Retried creates could produce duplicate records; idempotency key and body are now reused after network/5xx failures.
+- A failed "mark as sent" after a successful quotation save is now reported as saved but not finalised.
+- Editing a document no longer loses the snapshot of a deleted client.
+- Backend finalisation enforces the document type allowed for the GST registration status.
+- Deleting a numbered invoice now writes an audit record.
+- PDF notes/terms keep line breaks.
+- TypeScript errors, stale tests, out-of-sync lockfile and a high-severity `node-forge` advisory.
+
+### Removed (requested)
+- Corner glow backgrounds, business-card tilt/sheen animation. The sliding Quotations/Invoices underline and the navbar sliding indicator are unchanged.
+
 ## 2026-12-13 (session 2)
 
 ### Added — GST-aware Invoice Management

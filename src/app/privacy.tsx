@@ -11,7 +11,6 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { BrandLogo } from '@/components/brand-logo';
-import { AmbientBackground } from '@/components/ui/ambient-background';
 import { Colors, Fonts, Spacing, Surfaces } from '@/constants/theme';
 import { useAuth } from '@/features/auth/auth-context';
 import { getAuthRouteState } from '@/features/auth/auth-state';
@@ -118,7 +117,6 @@ export default function PrivacyPolicyScreen() {
 
   return (
     <SafeAreaView style={[styles.safe, { backgroundColor: theme.background }]} edges={['top', 'bottom']}>
-      <AmbientBackground />
       <ScrollView contentContainerStyle={styles.scroll} showsVerticalScrollIndicator={false}>
         <View style={[styles.page, { maxWidth: contentMaxWidth }]}>
           <View style={styles.topBar}>

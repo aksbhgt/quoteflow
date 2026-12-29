@@ -1,6 +1,7 @@
 import * as Crypto from 'expo-crypto';
 
 import { authenticatedApiRequest, ApiRequestError } from '../auth/api-client';
+import { retrySafeCreate } from '../auth/retry-safe-create';
 import { validateClientForm } from './validation';
 import type { Client, ClientFormData } from './types';
 
@@ -82,12 +83,8 @@ export async function getClients(): Promise<Client[]> {
 }
 
 export async function createClient(data: ClientFormData): Promise<Client> {
-  const res = await authenticatedApiRequest<ApiClient>({
-    path: '/api/clients',
-    method: 'POST',
-    idempotencyKey: Crypto.randomUUID(),
-    body: { client: payload(data) },
-  });
+  const client = payload(data);
+  const res = await retrySafeCreate<ApiClient>('/api/clients', client, { client });
   return mapClient(res);
 }
 

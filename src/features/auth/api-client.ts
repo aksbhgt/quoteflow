@@ -34,16 +34,25 @@ function apiBaseUrl(): string {
 }
 
 function messageFromErrorBody(body: unknown, fallback: string): string {
+  if (typeof body === 'string' && body.trim()) return body;
   if (typeof body !== 'object' || body === null) return fallback;
   const record = body as ApiErrorBody;
   if (typeof record.detail === 'string' && record.detail) return record.detail;
   if (
     typeof record.detail === 'object' &&
     record.detail !== null &&
-    typeof record.detail.message === 'string' &&
-    record.detail.message
+    !Array.isArray(record.detail) &&
+    typeof (record.detail as { message?: string }).message === 'string' &&
+    (record.detail as { message?: string }).message
   ) {
-    return record.detail.message;
+    return (record.detail as { message: string }).message;
+  }
+  if (Array.isArray(record.detail) && record.detail.length > 0) {
+    const first = record.detail[0] as { msg?: unknown; loc?: unknown };
+    if (first && typeof first.msg === 'string' && first.msg) {
+      const loc = Array.isArray(first.loc) ? first.loc.filter((p) => p !== 'body').join('.') : '';
+      return loc ? `${loc}: ${first.msg}` : first.msg;
+    }
   }
   if (typeof record.message === 'string' && record.message) return record.message;
   return fallback;

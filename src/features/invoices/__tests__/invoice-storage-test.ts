@@ -96,6 +96,22 @@ describe('invoice draft remote storage', () => {
     expect(mockApiRequest).toHaveBeenLastCalledWith(expect.objectContaining({ method: 'DELETE' }));
   });
 
+  it('deletes a cancelled invoice', async () => {
+    mockApiRequest
+      .mockResolvedValueOnce({ ...apiInvoice, status: 'cancelled', invoice_number: 'INV-2026-27-0001', version: 3 })
+      .mockResolvedValueOnce({ deleted: true, id: 'inv1' });
+    await expect(deleteInvoice('inv1')).resolves.toBeUndefined();
+    expect(mockApiRequest).toHaveBeenLastCalledWith(expect.objectContaining({
+      path: '/api/invoices/inv1?expected_version=3',
+      method: 'DELETE',
+    }));
+  });
+
+  it('refuses deletion for finalized (active) invoices', async () => {
+    mockApiRequest.mockResolvedValueOnce({ ...apiInvoice, status: 'finalized', invoice_number: 'INV-2026-27-0001', version: 2 });
+    await expect(deleteInvoice('inv1')).rejects.toMatchObject({ name: 'InvoiceImmutableError' });
+  });
+
   it('finalizes a draft invoice with expected_version and idempotency key', async () => {
     mockApiRequest
       .mockResolvedValueOnce(apiInvoice)

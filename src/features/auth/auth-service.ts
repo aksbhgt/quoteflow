@@ -412,7 +412,10 @@ export async function getExistingBusinessProfile(): Promise<RemoteBusinessProfil
     }
     return data;
   } catch (error) {
-    if (error instanceof ApiRequestError && error.status === 404) return null;
+    if (error instanceof ApiRequestError) {
+      // A new user has no account yet; the API reports that as 403, not 404.
+      if (error.status === 404 || error.code === 'ACCOUNT_NOT_FOUND') return null;
+    }
     throw error;
   }
 }

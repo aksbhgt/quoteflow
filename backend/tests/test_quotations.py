@@ -241,3 +241,39 @@ def test_quotation_delete_draft_only(client, fake_db):
     r = client.delete(f"/api/quotations/{q['id']}?expected_version=1", headers={"Idempotency-Key": "d1"})
     assert r.status_code == 200
     assert r.json()["deleted"] is True
+
+def test_quotation_finalize_uses_supported_sent_status(client, fake_db):
+    app.dependency_overrides[get_verified_user] = as_user("u1")
+    q = client.post("/api/quotations", headers={"Idempotency-Key": "q-finalize-sent"}, json={"quotation": QUOTE_PAYLOAD}).json()
+    assert q["status"] == "draft"
+
+    sent = client.patch(
+        f"/api/quotations/{q['id']}/status",
+        headers={"Idempotency-Key": "q-finalize-sent-1"},
+        json={"expected_version": 1, "status": "sent"},
+    )
+    assert sent.status_code == 200
+    body = sent.json()
+    assert body["status"] == "sent"
+    assert body["version"] == 2
+
+    # Persists after reload.
+    fetched = client.get(f"/api/quotations/{q['id']}")
+    assert fetched.status_code == 200
+    assert fetched.json()["status"] == "sent"
+
+    # Issued/sent quotations are immutable.
+    edit = client.put(
+        f"/api/quotations/{q['id']}",
+        headers={"Idempotency-Key": "q-finalize-sent-edit"},
+        json={"expected_version": 2, "quotation": {**QUOTE_PAYLOAD, "notes": "changed"}},
+    )
+    assert edit.status_code == 409
+
+    # Invalid/unsupported statuses are rejected.
+    bad = client.patch(
+        f"/api/quotations/{q['id']}/status",
+        headers={"Idempotency-Key": "q-finalize-bad"},
+        json={"expected_version": 2, "status": "finalized"},
+    )
+    assert bad.status_code == 422

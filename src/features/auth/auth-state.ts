@@ -11,7 +11,7 @@ export function getAuthRouteState(
   user: { uid: string } | null,
   accountStatus: AccountStatus
 ): AuthRouteState {
-  if (isLoading) return 'loading';
+  if (isLoading || (user && accountStatus === 'checking')) return 'loading';
   if (!user) return 'auth';
   if (accountStatus === 'ready') return 'app';
   return 'bootstrap';

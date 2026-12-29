@@ -3,6 +3,7 @@ import {
   QuotationValidationError,
   createQuotation,
   deleteQuotation,
+  finalizeQuotation,
   getQuotationById,
   getQuotations,
   updateQuotation,
@@ -55,7 +56,33 @@ describe('quotation remote storage', () => {
     mockApiRequest.mockResolvedValue(apiQuotation);
     const created = await createQuotation(formData, null);
     expect(created.id).toBe('q1');
-    expect(mockApiRequest).toHaveBeenCalledWith(expect.objectContaining({ path: '/api/quotations', method: 'POST' }));
+    expect(mockApiRequest).toHaveBeenCalledWith(
+      expect.objectContaining({
+        path: '/api/quotations',
+        method: 'POST',
+        body: { quotation: expect.any(Object) },
+      })
+    );
+  });
+
+  it('creates and then marks a quotation as sent when finalize is requested', async () => {
+    mockApiRequest
+      .mockResolvedValueOnce({ ...apiQuotation, status: 'draft', version: 1 })
+      .mockResolvedValueOnce({ ...apiQuotation, status: 'sent', version: 2 });
+    const created = await createQuotation(formData, null, { finalize: true });
+    expect(created.status).toBe('sent');
+    expect(mockApiRequest).toHaveBeenNthCalledWith(
+      1,
+      expect.objectContaining({ path: '/api/quotations', method: 'POST' })
+    );
+    expect(mockApiRequest).toHaveBeenNthCalledWith(
+      2,
+      expect.objectContaining({
+        path: '/api/quotations/q1/status',
+        method: 'PATCH',
+        body: { expected_version: 1, status: 'sent' },
+      })
+    );
   });
 
   it('rejects invalid quotation locally', async () => {
@@ -67,7 +94,69 @@ describe('quotation remote storage', () => {
     mockApiRequest.mockResolvedValue({ ...apiQuotation, version: 2 });
     const updated = await updateQuotation('q1', formData, null, 1);
     expect(updated.version).toBe(2);
-    expect(mockApiRequest).toHaveBeenCalledWith(expect.objectContaining({ method: 'PUT', body: expect.objectContaining({ expected_version: 1 }) }));
+    expect(mockApiRequest).toHaveBeenCalledWith(
+      expect.objectContaining({
+        method: 'PUT',
+        body: expect.objectContaining({ expected_version: 1, quotation: expect.any(Object) }),
+      })
+    );
+  });
+
+  it('updates a draft and then marks it as sent when finalize is requested', async () => {
+    mockApiRequest
+      .mockResolvedValueOnce({ ...apiQuotation, status: 'draft', version: 2 })
+      .mockResolvedValueOnce({ ...apiQuotation, status: 'sent', version: 3 });
+    const updated = await updateQuotation('q1', formData, null, 1, { finalize: true });
+    expect(updated.status).toBe('sent');
+    expect(mockApiRequest).toHaveBeenNthCalledWith(
+      1,
+      expect.objectContaining({ method: 'PUT', body: expect.objectContaining({ expected_version: 1 }) })
+    );
+    expect(mockApiRequest).toHaveBeenNthCalledWith(
+      2,
+      expect.objectContaining({
+        path: '/api/quotations/q1/status',
+        method: 'PATCH',
+        body: { expected_version: 2, status: 'sent' },
+      })
+    );
+  });
+
+  it('retains historical customer snapshot after the client is deleted', async () => {
+    mockApiRequest.mockResolvedValue({
+      items: [
+        {
+          ...apiQuotation,
+          client_id: null,
+          client_snapshot: {
+            name: 'Acme Co',
+            business_name: 'Acme',
+            phone: '9876543210',
+            email: 'a@b.com',
+            billing_address: 'Mumbai',
+            gstin: '27AABCU9603R1ZM',
+          },
+        },
+      ],
+    });
+    const items = await getQuotations();
+    expect(items[0].clientId).toBeNull();
+    expect(items[0].clientSnapshot).toEqual({
+      name: 'Acme Co',
+      businessName: 'Acme',
+      phone: '9876543210',
+      email: 'a@b.com',
+      billingAddress: 'Mumbai',
+      gstin: '27AABCU9603R1ZM',
+    });
+  });
+
+  it('maps deletion not-found to QuotationNotFoundError', async () => {
+    const { ApiRequestError } = jest.requireActual('../../auth/api-client');
+    mockApiRequest.mockRejectedValue(new ApiRequestError(404, 'not found', 'NOT_FOUND'));
+    await expect(deleteQuotation('missing', 1)).rejects.toBeInstanceOf(
+      QuotationNotFoundError
+    );
   });
 
   it('maps not found to QuotationNotFoundError', async () => {
@@ -78,14 +167,53 @@ describe('quotation remote storage', () => {
 
   it('updates status', async () => {
     mockApiRequest.mockResolvedValue({ ...apiQuotation, status: 'sent', version: 2 });
-    await updateQuotationStatus('q1', 'sent', 1);
-    expect(mockApiRequest).toHaveBeenCalledWith(expect.objectContaining({ path: '/api/quotations/q1/status', method: 'PATCH' }));
+    const updated = await updateQuotationStatus('q1', 'sent', 1);
+    expect(updated.status).toBe('sent');
+    expect(mockApiRequest).toHaveBeenCalledWith(
+      expect.objectContaining({
+        path: '/api/quotations/q1/status',
+        method: 'PATCH',
+        body: { expected_version: 1, status: 'sent' },
+      })
+    );
   });
 
-  it('deletes quotation', async () => {
+  it('finalizes a quotation through the status endpoint (sent transition)', async () => {
+    mockApiRequest.mockResolvedValue({ ...apiQuotation, status: 'sent', version: 2 });
+    const finalized = await finalizeQuotation('q1', 1);
+    expect(finalized.status).toBe('sent');
+    expect(mockApiRequest).toHaveBeenCalledWith(
+      expect.objectContaining({
+        path: '/api/quotations/q1/status',
+        method: 'PATCH',
+        body: { expected_version: 1, status: 'sent' },
+      })
+    );
+  });
+
+  it('deletes quotation with expected version', async () => {
     mockApiRequest.mockResolvedValue({ deleted: true, id: 'q1' });
     await deleteQuotation('q1', 1);
-    expect(mockApiRequest).toHaveBeenCalledWith(expect.objectContaining({ method: 'DELETE' }));
+    expect(mockApiRequest).toHaveBeenCalledWith({
+      path: '/api/quotations/q1?expected_version=1',
+      method: 'DELETE',
+      idempotencyKey: 'req-1',
+    });
+  });
+
+  it('surfaces backend deletion failures without reporting success', async () => {
+    const { ApiRequestError } = jest.requireActual('../../auth/api-client');
+    mockApiRequest.mockRejectedValue(new ApiRequestError(500, 'Database unavailable.', 'INTERNAL_ERROR'));
+    await expect(deleteQuotation('q1', 1)).rejects.toMatchObject({
+      status: 500,
+      code: 'INTERNAL_ERROR',
+      message: 'Database unavailable.',
+    });
+    mockApiRequest.mockRejectedValue(new ApiRequestError(401, 'Sign in again.', 'UNAUTHENTICATED'));
+    await expect(deleteQuotation('q1', 1)).rejects.toMatchObject({
+      status: 401,
+      code: 'UNAUTHENTICATED',
+    });
   });
 
   it('maps immutable conflict to QuotationImmutableError', async () => {

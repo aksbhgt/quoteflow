@@ -11,6 +11,10 @@ describe('getAuthRouteState', () => {
     expect(getAuthRouteState(false, null, 'checking')).toBe('auth');
   });
 
+  it('keeps an authenticated user in loading while account status is unresolved', () => {
+    expect(getAuthRouteState(false, user, 'checking')).toBe('loading');
+  });
+
   it('requires account setup until bootstrap completes', () => {
     expect(getAuthRouteState(false, user, 'profile-required')).toBe('bootstrap');
     expect(getAuthRouteState(false, user, 'error')).toBe('bootstrap');

@@ -56,24 +56,15 @@ input:focus, textarea:focus {
   backdrop-filter: blur(18px) saturate(1.5);
 }
 
-/* Slow drift on two soft washes. Transform only, so it stays on the compositor. */
-[data-qf~="wash"] { border-radius: 50%; filter: blur(70px); }
-@media (min-width: 700px) {
-  [data-qf~="wash"] { animation: qf-drift 24s ease-in-out infinite alternate; }
-}
-@keyframes qf-drift { to { transform: translate3d(36px, 28px, 0); } }
-
 [data-qf~="hero"], [data-qf~="bizcard"] {
   background-image: linear-gradient(135deg, var(--qf-accent) 45%, var(--qf-highlight) 135%);
 }
-[data-qf~="bizcard"] { transition: transform 0.35s var(--qf-ease), box-shadow 0.35s; }
 [data-qf~="sheen"] {
   background-image: radial-gradient(
-    320px circle at var(--mx, 85%) var(--my, 0%),
+    320px circle at 85% 0%,
     rgba(255, 255, 255, 0.24),
     transparent 62%
   );
-  transition: background-position 0.3s;
 }
 
 @media (prefers-reduced-motion: reduce) {
